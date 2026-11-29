@@ -50,7 +50,7 @@ end
 -- plx's query, msgpack.
 local function caps(surfaces)
 	return mp.pack({
-		v = "0.9",
+		v = "0.10",
 		features = { "hover" },
 		cellcss = { w = mp.float(9), h = mp.float(18) },
 		scheme = "dark",
@@ -97,7 +97,7 @@ local function new_ctx(raw, cols, rows)
 		if not self.raw then
 			return nil
 		end
-		return { v = "0.9", host = "fake", scheme = "dark", dark = true, raw = self.raw }
+		return { v = "0.10", host = "fake", scheme = "dark", dark = true, raw = self.raw }
 	end
 	function ctx:hotty_send(s)
 		if not self.raw then
@@ -228,7 +228,7 @@ test("capabilities that do not decode, or name another version or none: text", f
 end)
 
 test("a host of either version it speaks is a host, and caps.v says which", function()
-	for _, v in ipairs({ "0.8", "0.9" }) do
+	for _, v in ipairs({ "0.9", "0.10" }) do
 		local s = setup({ raw = mp.pack({ v = v, cellcss = { w = mp.float(9), h = mp.float(18) } }) })
 		eq(s.mode, hotty.NATIVE, v)
 		eq(s.caps.v, v)
@@ -561,6 +561,29 @@ test("a caps event folds into the host's capabilities, and the limit follows", f
 	s:hotty(ctx, hotty.encode({ { "a", "ev" }, { "e", "caps" } }, mp.pack({ limits = {}, host = "" })))
 	eq(s.caps.host, nil, "emptied: absent now")
 	eq(s.limit, 48)
+end)
+
+test("a pointer event: the kind kept beside the capabilities, the mouse until the first and for a kind unknown", function()
+	local got = {}
+	local p, ctx = new_plx(), new_ctx(CAPS)
+	local s = hplx.session(nil, {
+		plx = p,
+		on_pointer = function(kind)
+			got[#got + 1] = kind
+		end,
+	})
+	s:attach(ctx)
+	eq(s.pointer, hotty.POINTER_MOUSE)
+	local function pointer(kind)
+		return s:hotty(ctx, hotty.encode({ { "a", "ev" }, { "e", "pointer" } }, mp.pack({ pointer = kind })))
+	end
+	eq(pointer("touch"), true)
+	eq(s.pointer, hotty.POINTER_TOUCH)
+	pointer("eraser")
+	eq(s.pointer, hotty.POINTER_MOUSE, "a kind it does not know")
+	eq(table.concat(got, " "), "touch mouse")
+	s:hotty_caps(ctx, CAPS)
+	eq(s.pointer, hotty.POINTER_MOUSE, "another host: the mouse again")
 end)
 
 test("limits.surfaces: no room, until one goes out of view", function()

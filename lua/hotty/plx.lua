@@ -40,6 +40,11 @@ Surface.__index = Surface
 ---   on_error      function(err, surface): a command the host refused
 ---   on_caps       function(caps, changed): the host's capabilities changed
 ---                 (a caps event, SPEC §4); session.caps is current
+---   on_pointer    function(kind): the user points with another kind of
+---                 pointer (hotty.POINTER_MOUSE, _PEN or _TOUCH; SPEC §9), as
+---                 for a hint drawn in cells; session.pointer is current: the
+---                 mouse until the first pointer event, and for a kind this
+---                 SDK does not know (SDK.md §4.8)
 ---   max_surfaces  48 by default; the host's limits.surfaces when lower
 ---   plx           plx-script's plx table: the global plx by default
 function M.session(tool, opts)
@@ -51,6 +56,7 @@ function M.session(tool, opts)
 		on_event = opts.on_event,
 		on_error = opts.on_error,
 		on_caps = opts.on_caps,
+		on_pointer = opts.on_pointer,
 		max_surfaces = opts.max_surfaces or M.MAX_SURFACES,
 		decoder = hotty.decoder(),
 		surfaces = {}, -- by full name
@@ -60,6 +66,7 @@ function M.session(tool, opts)
 		ctx = nil,
 		mode = nil,
 		caps = nil,
+		pointer = hotty.POINTER_MOUSE,
 		limit = opts.max_surfaces or M.MAX_SURFACES,
 		closed = false,
 	}, Session)
@@ -126,6 +133,7 @@ function Session:host(raw)
 	end
 	self:forget()
 	self.mode, self.caps = caps and hotty.NATIVE or hotty.TEXT, caps
+	self.pointer = hotty.POINTER_MOUSE
 	self.limit = self.max_surfaces
 	if caps and caps.limits.surfaces then
 		self.limit = math.min(self.max_surfaces, caps.limits.surfaces)
@@ -255,6 +263,9 @@ function Session:message(msg)
 	if msg.control.a == "ev" and msg.control.e == hotty.EVENT_CAPS then
 		return self:caps_changed(msg:event())
 	end
+	if msg.control.a == "ev" and msg.control.e == hotty.EVENT_POINTER then
+		return self:pointer_changed(msg:event())
+	end
 	local s = msg.control.s
 	local sf = s and self.surfaces[s]
 	if not sf then
@@ -306,6 +317,22 @@ function Session:message(msg)
 		return true
 	end
 	return false
+end
+
+-- The kinds of pointer this SDK knows; another is the mouse (SPEC §9).
+local KNOWN_POINTER = { [hotty.POINTER_MOUSE] = true, [hotty.POINTER_PEN] = true, [hotty.POINTER_TOUCH] = true }
+
+-- A pointer event: the kind the user points with now (SPEC §9).
+function Session:pointer_changed(ev)
+	if self.mode ~= hotty.NATIVE then
+		return false
+	end
+	local kind = ev:pointer()
+	self.pointer = KNOWN_POINTER[kind] and kind or hotty.POINTER_MOUSE
+	if self.on_pointer then
+		self.on_pointer(self.pointer)
+	end
+	return true
 end
 
 -- A caps event: the capabilities that changed are folded into the host's

@@ -61,6 +61,9 @@ Term.__index = Term
 
 local term_singleton
 
+-- The kinds of pointer this SDK knows; another is the mouse (SPEC §9).
+local KNOWN_POINTER = { [hotty.POINTER_MOUSE] = true, [hotty.POINTER_PEN] = true, [hotty.POINTER_TOUCH] = true }
+
 --- Whether a UI that writes to a terminal is attached: nvim_ui_send reaches
 --- only those (stdout_tty).
 function M.has_tty()
@@ -73,12 +76,16 @@ function M.has_tty()
 end
 
 --- The terminal, made on first use. Its mode is nil before detection, then
---- "detecting", then "native" (a host) or "text" (not one).
+--- "detecting", then "native" (a host) or "text" (not one). Its pointer is
+--- the kind of pointer the user pointed with last, from the pointer events
+--- (SDK.md §4.8): hotty.POINTER_MOUSE until the first, and for a kind this
+--- SDK does not know.
 function M.term()
 	if not term_singleton then
 		term_singleton = setmetatable({
 			mode = nil,
 			caps = nil,
+			pointer = hotty.POINTER_MOUSE,
 			decoder = hotty.decoder(),
 			next_n = 2, -- 1 is the query's
 			requests = {}, -- n to {cb, timer}
@@ -197,6 +204,7 @@ end
 function Term:start()
 	self.mode = hotty.DETECTING
 	self.caps = nil
+	self.pointer = hotty.POINTER_MOUSE
 	self.detector = hotty.detector({ n = 1, late = self.late })
 	self:send(self.detector:start(now()))
 	self:arm()
@@ -301,6 +309,14 @@ function Term:input(seq)
 		end
 	end
 	local claimed = false
+	local pev = msg.control.a == "ev" and msg.control.e == hotty.EVENT_POINTER and msg:event()
+	if pev and self.mode == hotty.NATIVE then
+		-- The user points with another kind (SPEC §9).
+		self.pointer = KNOWN_POINTER[pev:pointer()] and pev:pointer() or hotty.POINTER_MOUSE
+		for _, s in ipairs(self.sessions) do
+			s:pointer_changed(self.pointer)
+		end
+	end
 	local ev = msg.control.a == "ev" and msg.control.e == hotty.EVENT_CAPS and msg:event()
 	if ev and self.mode == hotty.NATIVE and self.caps then
 		-- A capability changed: the terminal's are current (SPEC §4, §9).
@@ -393,6 +409,9 @@ local ns = api.nvim_create_namespace("hotty")
 ---   on_error    function(err, surface): a command the host refused
 ---   on_caps     function(caps, changed): the host's capabilities changed (a
 ---               caps event, SPEC §4); term.caps is current
+---   on_pointer  function(kind): the user points with another kind of
+---               pointer (hotty.POINTER_MOUSE, _PEN or _TOUCH; SPEC §9),
+---               as for a hint drawn in cells; term.pointer is current
 ---   max_surfaces  48 by default; the host's limits.surfaces when lower
 ---   occlude     hide a surface while a floating window or the popup menu
 ---               covers it (true): surfaces are above the cells, so
@@ -407,6 +426,7 @@ function M.session(opts)
 		on_event = opts.on_event,
 		on_error = opts.on_error,
 		on_caps = opts.on_caps,
+		on_pointer = opts.on_pointer,
 		max_surfaces = opts.max_surfaces or M.MAX_SURFACES,
 		occlude = opts.occlude ~= false,
 		surfaces = {}, -- by full name
@@ -541,6 +561,13 @@ function Session:decided(mode, caps)
 		self.on_ready(mode, caps)
 	end
 	self:schedule()
+end
+
+-- A pointer event: the kind the user points with now.
+function Session:pointer_changed(kind)
+	if self.on_pointer and not self.closed then
+		self.on_pointer(kind)
+	end
 end
 
 -- A caps event: the surface limit follows the capabilities.

@@ -387,6 +387,11 @@ local function event_view(e)
 		area = e:area(),
 		count = e:count(),
 		view = e:view(),
+		pointer = e:pointer(),
+		finger = e:finger(),
+		cut = e:cut(),
+		gesture = e:gesture(),
+		wheel = e:wheel(),
 		command = cmd and { name = cmd.name, key = cmd.key, text = cmd.text or "", has_text = cmd.text ~= nil },
 	}
 end

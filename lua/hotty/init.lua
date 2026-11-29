@@ -29,8 +29,8 @@ M.NUMBER = "7279" -- the OSC number
 M.CHUNK = 4096 -- the most base64 bytes in one sequence
 M.MAX_SIZE = 1000 -- the most columns or rows of a surface
 M.MAX_NAME = 64 -- the longest surface name
-M.VERSION = "0.9" -- the newest protocol version this SDK speaks (SPEC §4)
-M.VERSIONS = { "0.8", "0.9" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
+M.VERSION = "0.10" -- the newest protocol version this SDK speaks (SPEC §4)
+M.VERSIONS = { "0.9", "0.10" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
 M.COMPRESS_FROM = 256 -- the smallest payload a program may compress
 M.SCAN_MAX = 65536 -- the longest hotty sequence a Scanner takes
 
@@ -53,6 +53,11 @@ M.EVENT_DRAG = "drag"
 M.EVENT_DRAG_END = "dragend"
 M.EVENT_COMMAND = "command" -- an edit command the program takes, or a pick from its menu (SPEC §10.6, §10.7); no surface
 M.EVENT_CAPS = "caps" -- a capability changed (SPEC §4); no surface
+M.EVENT_GESTURE_START = "gesturestart" -- two fingers, or a touchpad's pinch, on an element with gesture (SPEC §9.8)
+M.EVENT_GESTURE = "gesture" -- the gesture's transform changed (SPEC §9.8)
+M.EVENT_GESTURE_END = "gestureend" -- fewer than two fingers left, or the pinch ended (SPEC §9.8)
+M.EVENT_WHEEL = "wheel" -- the wheel over an element with wheel, in CSS pixels (SPEC §9.9)
+M.EVENT_POINTER = "pointer" -- the user pointed with another kind of pointer (SPEC §9); no surface
 M.EVENTS = {
 	"click",
 	"change",
@@ -70,9 +75,20 @@ M.EVENTS = {
 	"dragstart",
 	"drag",
 	"dragend",
+	"gesturestart",
+	"gesture",
+	"gestureend",
+	"wheel",
 	"command",
 	"caps",
+	"pointer",
 }
+
+-- The kinds of pointer, as Pointer Events name pointerType (SPEC §9). A
+-- later kind has no name, and a program takes it as POINTER_MOUSE.
+M.POINTER_MOUSE = "mouse"
+M.POINTER_PEN = "pen"
+M.POINTER_TOUCH = "touch"
 
 -- Error codes (SPEC §3.6).
 M.EINVAL = "EINVAL"
@@ -347,7 +363,7 @@ local function command(pairs_, payload, default_q, opts)
 	return M.encode(pairs_, payload, opts)
 end
 
---- The versions the query lists, lowest first, comma-separated ("0.8,0.9").
+--- The versions the query lists, lowest first, comma-separated ("0.9,0.10").
 function M.query_versions()
 	local list = {}
 	for i = 1, #M.VERSIONS do
@@ -961,8 +977,32 @@ end
 -- of each value of a map keyed by strings. A field not named is not
 -- checked, as one the SDK does not know is ignored (SDK.md §2.7).
 local AREA = { c = "int", r = "int", w = "int", h = "int" }
-local DRAG = { c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int" }
-local DRAG_START = { c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int", button = "int" }
+local DRAG = { c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int", finger = "int" }
+local DRAG_START = {
+	c = "int",
+	r = "int",
+	mods = "int",
+	x = "int",
+	y = "int",
+	tx = "int",
+	ty = "int",
+	finger = "int",
+	button = "int",
+	pointer = "str",
+}
+local DRAG_END = { c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int", finger = "int", cut = "bool" }
+local GESTURE = { c = "int", r = "int", x = "int", y = "int", fingers = "int", scale = "float", angle = "float" }
+local GESTURE_START = {
+	c = "int",
+	r = "int",
+	x = "int",
+	y = "int",
+	fingers = "int",
+	scale = "float",
+	angle = "float",
+	mods = "int",
+	pointer = "str",
+}
 local ERROR = { code = "str", detail = "str" }
 local HIT = { t = "str", tx = "int", ty = "int" }
 local CAPS = {
@@ -980,10 +1020,10 @@ local CAPS = {
 }
 -- Each kind's detail (SPEC §9); a kind not here carries none the SDK reads.
 local DETAIL = {
-	click = { value = "str", href = "str", url = "str", area = AREA, mods = "int", count = "int" },
-	-- button, c and r only from an 0.8 session's secondary press (HOST.md §5.2).
-	press = { area = AREA, mods = "int", button = "int", c = "int", r = "int" },
-	contextmenu = { area = AREA, mods = "int", c = "int", r = "int" },
+	click = { value = "str", href = "str", url = "str", area = AREA, mods = "int", count = "int", pointer = "str" },
+	-- button, c and r as an 0.8 host sent them for its secondary press.
+	press = { area = AREA, mods = "int", button = "int", c = "int", r = "int", pointer = "str" },
+	contextmenu = { area = AREA, mods = "int", c = "int", r = "int", pointer = "str" },
 	auxclick = {
 		button = "int",
 		value = "str",
@@ -1001,7 +1041,22 @@ local DETAIL = {
 	fit = { r = "int" },
 	dragstart = DRAG_START,
 	drag = DRAG,
-	dragend = DRAG,
+	dragend = DRAG_END,
+	gesturestart = GESTURE_START,
+	gesture = GESTURE,
+	gestureend = GESTURE,
+	wheel = {
+		dx = "float",
+		dy = "float",
+		c = "int",
+		r = "int",
+		x = "int",
+		y = "int",
+		mods = "int",
+		pointer = "str",
+		precise = "bool",
+	},
+	pointer = { pointer = "str" },
 	hover = { c = "int", r = "int", out = "bool" },
 	view = { ["in"] = { ["*"] = AREA }, ["end"] = "bool" },
 	command = { name = "str", key = "str", text = "str" },
@@ -1306,8 +1361,9 @@ function Event:mods()
 	return schema and schema.mods and self.detail.mods or 0
 end
 
---- The DOM button number on auxclick, dragstart or a secondary press in
---- an 0.8 session. A dragstart with no button uses BUTTON_PRIMARY.
+--- The DOM button number on auxclick, dragstart, or a press where present,
+--- as an 0.8 host sent it for its secondary press. A dragstart with no
+--- button uses BUTTON_PRIMARY.
 function Event:button()
 	if self.kind == M.EVENT_DRAG_START then
 		return self.detail.button or M.BUTTON_PRIMARY
@@ -1318,8 +1374,9 @@ end
 
 local POINTER_CELL = { press = true, contextmenu = true, auxclick = true }
 
---- The pointer's column on a contextmenu, auxclick or 0.8 secondary
---- press. A menu opened with the keyboard has no pointer cell.
+--- The pointer's column on a contextmenu, an auxclick, or a press where
+--- present, as an 0.8 host sent it. A menu opened with the keyboard has no
+--- pointer cell.
 function Event:c()
 	return POINTER_CELL[self.kind] and self.detail.c or nil
 end
@@ -1358,6 +1415,73 @@ function Event:drag()
 		return nil
 	end
 	return { c = d.c, r = d.r, x = d.x, y = d.y, tx = d.tx, ty = d.ty }
+end
+
+--- The kind of pointer that made the event (SPEC §9), as it came: "mouse",
+--- "pen", "touch", or a later kind, which a program takes as "mouse"; ""
+--- where the detail has none: from the keyboard, on the events that follow
+--- a dragstart or a gesturestart, and in a 0.9 session. Read on click,
+--- press, contextmenu, dragstart, gesturestart, wheel and pointer.
+function Event:pointer()
+	local schema = DETAIL[self.kind]
+	return schema and schema.pointer and self.detail.pointer or ""
+end
+
+--- A touch's drag's finger (SPEC §9.1): the lowest number no finger down
+--- held when it touched, 0 for the first; nil for a mouse's or a pen's drag.
+function Event:finger()
+	local k = self.kind
+	if k ~= M.EVENT_DRAG_START and k ~= M.EVENT_DRAG and k ~= M.EVENT_DRAG_END then
+		return nil
+	end
+	return self.detail.finger
+end
+
+--- Whether something other than the release or the lift ended the drag
+--- (SPEC §9.1): a gesture, a hide, a new document, a lost pointer.
+function Event:cut()
+	return self.kind == M.EVENT_DRAG_END and self.detail.cut == true
+end
+
+local GESTURES = { gesturestart = true, gesture = true, gestureend = true }
+
+--- A gesture's centre and transform (SPEC §9.8): {c, r, x, y, scale, angle,
+--- fingers}, the centre's cell, its steps x and y (each nil where the
+--- detail has none), the spread over the spread at the start and the turn
+--- since it in degrees, clockwise (1 and 0 where the detail has none, as at
+--- the start), and the fingers down; nil where the detail has no cell.
+function Event:gesture()
+	if not GESTURES[self.kind] then
+		return nil
+	end
+	local d = self.detail
+	if d.c == nil or d.r == nil then
+		return nil
+	end
+	return {
+		c = d.c,
+		r = d.r,
+		x = d.x,
+		y = d.y,
+		scale = d.scale or 1,
+		angle = d.angle or 0,
+		fingers = d.fingers or 0,
+	}
+end
+
+--- A wheel over an element that takes it (SPEC §9.9): {dx, dy, c, r, x, y,
+--- precise}, the CSS pixels across and down (0 where absent), the pointer's
+--- cell and its steps x and y (each nil where the detail has none), and
+--- whether the device scrolls by pixels; nil where the detail has no cell.
+function Event:wheel()
+	if self.kind ~= M.EVENT_WHEEL then
+		return nil
+	end
+	local d = self.detail
+	if d.c == nil or d.r == nil then
+		return nil
+	end
+	return { dx = d.dx or 0, dy = d.dy or 0, c = d.c, r = d.r, x = d.x, y = d.y, precise = d.precise == true }
 end
 
 --- A hover's cell, {c, r, out = false}, or {out = true} when the pointer
