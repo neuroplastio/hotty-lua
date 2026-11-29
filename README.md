@@ -25,7 +25,7 @@ luarocks install hotty
 `luarocks make` builds a checkout, from its rockspec
 (`hotty-0.10.0-1.rockspec`).
 
-It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/hotty-0.10/SDK.md)
+It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.10.0/SDK.md)
 in two layers:
 
 - `require("hotty")` is the **wire layer** (SDK.md §3): it builds commands,
@@ -223,7 +223,7 @@ last focused target to open its menu on those keys.
 Place the menu above the surface with a higher `z`, give it focus, and
 close it on `blur`, Escape or a pick. A `dragstart` without a button
 field reads as `BUTTON_PRIMARY`. Keep the button from `dragstart`
-for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/hotty-0.10/SDK.md#47-context-menus)
+for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/v0.10.0/SDK.md#47-context-menus)
 
 ## Upgrading from 0.7
 
