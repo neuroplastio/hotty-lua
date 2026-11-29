@@ -5,16 +5,16 @@ HTML over the TTY. With it, a Lua program shows small HTML documents, called
 surfaces, on rectangles of cells, and hears what the user does in them. It
 is written for two places: Neovim plugins, and plx scripts.
 
-It speaks hotty 0.9 and 0.8. The query lists both versions lowest first
-(`v=0.8,0.9`), and `caps.v` is the one the host negotiated. A 0.7 host
+It speaks hotty 0.10 and 0.9. The query lists both versions lowest first
+(`v=0.9,0.10`), and `caps.v` is the one the host negotiated. An 0.8 host
 leads to the cells rendition. Replies, events, and deltas carry MessagePack
 bodies, and keys use myelin key names 0.1. See
-[Upgrading from 0.8](#upgrading-from-08),
+[Upgrading from 0.9](#upgrading-from-09), [from 0.8](#upgrading-from-08),
 [from 0.7](#upgrading-from-07), [from 0.6](#upgrading-from-06),
 [from 0.5](#upgrading-from-05), [from 0.4](#upgrading-from-04),
 [from 0.3](#upgrading-from-03) and [from 0.2](#upgrading-from-02).
 
-0.9.x speaks hotty 0.9 and 0.8. The patch number belongs to this repository.
+0.10.x speaks hotty 0.10 and 0.9. The patch number belongs to this repository.
 The package is `hotty` on LuaRocks, for Lua 5.1 and
 LuaJIT:
 
@@ -23,9 +23,9 @@ luarocks install hotty
 ```
 
 `luarocks make` builds a checkout, from its rockspec
-(`hotty-0.9.0-1.rockspec`).
+(`hotty-0.10.0-1.rockspec`).
 
-It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/hotty-0.9/SDK.md)
+It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/hotty-0.10/SDK.md)
 in two layers:
 
 - `require("hotty")` is the **wire layer** (SDK.md §3): it builds commands,
@@ -67,7 +67,7 @@ an error.
 
 | SDK.md | hotty |
 | --- | --- |
-| constants (§3.1) | `NUMBER`, `CHUNK`, `MAX_SIZE`, `MAX_NAME`, `VERSION`, `VERSIONS`; `EVENT_CLICK` …, `FEATURES`, `FEATURE_MENU` …, `BUTTON_PRIMARY` through `BUTTON_FORWARD`, `MOD_SHIFT`, `MOD_ALT`, `MOD_CTRL`, `MOD_SUPER`, `EINVAL` …, `OP_MORPH` …, `REPLY_ALWAYS`, `REPLY_ON_ERROR`, `NO_REPLY`; `SCROLL_VERTICAL`, `SCROLL_HORIZONTAL`; `REVEAL_START` …, `MENU_DEPTH` |
+| constants (§3.1) | `NUMBER`, `CHUNK`, `MAX_SIZE`, `MAX_NAME`, `VERSION`, `VERSIONS`; `EVENT_CLICK` …, `POINTER_MOUSE`, `POINTER_PEN`, `POINTER_TOUCH`, `FEATURES`, `FEATURE_MENU` …, `BUTTON_PRIMARY` through `BUTTON_FORWARD`, `MOD_SHIFT`, `MOD_ALT`, `MOD_CTRL`, `MOD_SUPER`, `EINVAL` …, `OP_MORPH` …, `REPLY_ALWAYS`, `REPLY_ON_ERROR`, `NO_REPLY`; `SCROLL_VERTICAL`, `SCROLL_HORIZONTAL`; `REVEAL_START` …, `MENU_DEPTH` |
 | Control (§3.2) | `hotty.control(pairs)`, `:get(k)` (value, present), `:with(k, v)` |
 | Encode (§3.3) | `hotty.encode(control, payload, opts)` |
 | commands (§3.4) | `query` (`{ late = true }`), `withdraw_late`, `doc`, `place`, `place_at`, `hide`, `delta`, `set_text`, `set_var`, `set_attr`, `remove_attr`, `morph_to`, `reveal`, `scroll`, `hit`, `set_field`, `res`, `del_res`, `del`, `del_all`, `detach`, `focus`, `blur`, `edit`, `menu`, `menu_show`, `menu_hide`, `touch`, `sync` |
@@ -80,7 +80,7 @@ an error.
 | Scanner (§3.7) | `hotty.scanner({ da1 = true })`, `:feed(bytes)` (segments), `:flush()`, `:holding()`, `:in_sequence()`, `.invalid` |
 | Detector (§3.8) | `hotty.speaks(v)`, `hotty.query_versions()`, `hotty.detector({ n = 1, late = false })`, `:start(now)`, `:da1(now)`, `:reply(r, now)`, `:tick(now)`, `:finish(now)`; `.state`, `.caps`, `.decided`, `.done`, `.deadline` |
 | keys (§3.10) | `parse_key(name)`, `read_key(platform, name)`, `decode_keys(input)`, `key_text(key)`, `parse_keymap(platform, value)`, `resolve(platform, reader, own, inner…)`, `platform_of(caps)`, `default_edit(mod)`, `keymap:binds(key)`, `keymap:lookup(key)`, `keymap:selects(key)`, `keymap:program(key)`, `keymap:prefix(key)`, `keymap:scroll(key)`, `keymap:format()`; `TERMINAL_KEYS`, `READERS`, `ACTIONS`, `MOVES`, `SCROLL_ACTIONS`, `INSERT` |
-| messages (§3.9) | `msg:reply()`, `msg:event()`, `msg:body()`; `reply:caps()`, `reply:err()`, `reply.op`, `reply.hit`; `event:value()`, `:checked()`, `:fields()`, `:mods()`, `:button()`, `:c()`, `:r()`, `:link()`, `:fit_rows()`, `:drag()`, `:hover()`, `:area()`, `:count()`, `:view()`, `:command()`, `:changed()`; `hotty.caps(body)`, `caps:merge(changed)`, `caps.cell_css`, `caps.features` and the other fields; `caps:has(feature)`, `:light()` |
+| messages (§3.9) | `msg:reply()`, `msg:event()`, `msg:body()`; `reply:caps()`, `reply:err()`, `reply.op`, `reply.hit`; `event:value()`, `:checked()`, `:fields()`, `:mods()`, `:button()`, `:c()`, `:r()`, `:link()`, `:fit_rows()`, `:drag()`, `:pointer()`, `:finger()`, `:cut()`, `:gesture()`, `:wheel()`, `:hover()`, `:area()`, `:count()`, `:view()`, `:command()`, `:changed()`; `hotty.caps(body)`, `caps:merge(changed)`, `caps.cell_css`, `caps.features` and the other fields; `caps:has(feature)`, `:light()` |
 
 Where Lua differs:
 
@@ -90,10 +90,18 @@ Where Lua differs:
 - **A message's control** is a table of keys to values, and `msg.keys` lists
   the keys in the order they came.
 - **`link()`** returns two values (`href, url`). `drag()`, `hover()`,
-  `area()` and `view()` return tables; `view()`'s is
+  `gesture()`, `wheel()`, `area()` and `view()` return tables; `view()`'s is
   `{ areas = { [id] = area }, at_end = bool }`, from the wire's `in` and
   `end`, which are keywords. `fields()` is a list of `{ name, value }` pairs,
   and `mods()` the modifier bits (`MOD_SHIFT` …), 0 when there are none.
+- **The kind of pointer** is `pointer()`, as it came, `""` when the event
+  has none; take a kind you do not know as `POINTER_MOUSE`. `finger()` is a
+  touch's drag's finger, `nil` for the mouse's and 0 for the first finger,
+  and `cut()` false unless something cut the drag short. `gesture()` is
+  `{ c, r, x, y, scale, angle, fingers }` and `wheel()` is
+  `{ dx, dy, c, r, x, y, precise }`, each `nil` where the detail has no
+  cell; `scale`, `angle`, `dx` and `dy` are floats, and an int there leaves
+  the detail undecoded, as in a float field anywhere.
 - **`caps.cell_css`** is `{ w, h }` in CSS pixels, `nil` when the host said
   none. `reply.op` and an error's `op` are the index of the op at fault as the
   wire has it, from 0, `nil` when there is none.
@@ -158,6 +166,29 @@ Where Lua differs:
   and the body does not decode. An int further than 2^53 − 1 from 0 does
   not decode either. [`docs/plx.md`](docs/plx.md) has the contract.
 
+## Upgrading from 0.9
+
+- `VERSION` is `"0.10"` and `VERSIONS` is `{ "0.9", "0.10" }`. An 0.8
+  host is no longer one the SDK takes: the terminal is text. Versions
+  compare as numbers: 0.10 is after 0.9.
+- `click`, `press`, `contextmenu`, `dragstart`, `gesturestart` and `wheel`
+  carry the kind of pointer, `ev:pointer()`: `"mouse"`, `"pen"`, `"touch"`,
+  or `""` from the keyboard and in a 0.9 session. A press with no `t` now
+  has a detail, its kind. `EVENT_POINTER` is the terminal's: hotty.nvim's
+  `term.pointer` and hotty.plx's `session.pointer` keep the kind last heard,
+  `POINTER_MOUSE` until the first, and `on_pointer(kind)` hears each change.
+- Key a touch's drags by `ev.surface` and `ev:finger()`, not by the surface
+  alone: two fingers may drag at once. Drop what a `dragend` with
+  `ev:cut()` ended.
+- Take pinches, turns and two-finger pans with `gesture` in `data-on`
+  (`EVENT_GESTURE_START`, `EVENT_GESTURE`, `EVENT_GESTURE_END`, and
+  `ev:gesture()`), and the wheel in CSS pixels with `wheel`
+  (`EVENT_WHEEL`, `ev:wheel()`). A 0.9 host sends none of them: offer
+  another way to zoom and pan where `caps.v == "0.9"`.
+- Style for touch with `@media (pointer: coarse)` and `(hover: none)`: no
+  capability says it. Size what follows the cell from each `caps`
+  (`on_caps`): `cell_css` may change in a session.
+
 ## Upgrading from 0.8
 
 - `VERSION` is `"0.9"` and `VERSIONS` is `{ "0.8", "0.9" }`.
@@ -192,7 +223,7 @@ last focused target to open its menu on those keys.
 Place the menu above the surface with a higher `z`, give it focus, and
 close it on `blur`, Escape or a pick. A `dragstart` without a button
 field reads as `BUTTON_PRIMARY`. Keep the button from `dragstart`
-for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/hotty-0.9/SDK.md#47-context-menus)
+for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/hotty-0.10/SDK.md#47-context-menus)
 
 ## Upgrading from 0.7
 
@@ -243,7 +274,7 @@ move together:
 - **Enter commits a text field, in a form or not.** Enter in an `input` the
   user changed sends `change`, and in a form `change` then `submit`. A
   program that read a lone field only on `blur` hears it on Enter too.
-- **The current versions are `"0.8"` and `"0.9"`**.
+- **The current versions are `"0.9"` and `"0.10"`**.
 
 ## Upgrading from 0.4
 
@@ -258,7 +289,7 @@ move together:
   `input`, and do not resend with the `rev` the detail names.
 - **`caret`** (`EVENT_CARET`) is a new event kind, and `input` carries `sel`
   for a field with `data-on~=caret`.
-- **The current versions are `"0.8"` and `"0.9"`**.
+- **The current versions are `"0.9"` and `"0.10"`**.
 
 ## Upgrading from 0.3
 
@@ -283,7 +314,7 @@ menus, and its tests' fake hosts move together:
   it types (`ctrl+key_w`, `ctrl+w`).
 - **`MOD_CONTROL` and `MOD_META`** are `MOD_CTRL` and `MOD_SUPER`, with the
   same bits.
-- **The current versions are `"0.8"` and `"0.9"`**.
+- **The current versions are `"0.9"` and `"0.10"`**.
 
 ## Upgrading from 0.2
 
@@ -313,7 +344,7 @@ What a caller changes (SDK.md Appendix C):
 - **A submit's `ev:fields()`** is a list of `{ name, value }` pairs, in
   order, not a table by name.
 - **A drag's `keys`** are `ev:mods()`, bits; clicks and presses carry them.
-- **A secondary press** in an 0.8 session carries `ev:button()` equal to
+- **A secondary press** from an 0.8 host carries `ev:button()` equal to
   `BUTTON_SECONDARY` and the pointer's cell in `ev:c()` and `ev:r()`.
   See [Context menus](#context-menus) for the 0.9 event.
 - **`hotty.menu(level)` is `hotty.menu(tree)`** with `name` and nested
@@ -332,7 +363,7 @@ selection, edited as a host edits one on a surface, for a program that
 draws its fields in cells. With the same keymap on both sides, a field
 edits the same in cells and on a surface, Shift selecting with a move:
 
-On a 0.9 surface, put `hotty.TERMINAL_KEYS` in the `data-keys-inner`
+On a surface, put `hotty.TERMINAL_KEYS` in the `data-keys-inner`
 of the element that holds the fields. Use `"multiline"` for a multi-line
 field in cells.
 
