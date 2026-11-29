@@ -990,7 +990,8 @@ local DRAG_START = {
 	button = "int",
 	pointer = "str",
 }
-local DRAG_END = { c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int", finger = "int", cut = "bool" }
+local DRAG_END =
+	{ c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int", finger = "int", cut = "bool" }
 local GESTURE = { c = "int", r = "int", x = "int", y = "int", fingers = "int", scale = "float", angle = "float" }
 local GESTURE_START = {
 	c = "int",

@@ -403,7 +403,11 @@ local function check_events(events, expected, what)
 				for k, unit in pairs(FLOATS) do
 					if detail[k] ~= nil then
 						local w = detail[k] * ((k == "dx" or k == "dy") and unit or 1)
-						eq(near(event.detail[k], w), true, what .. ": event detail " .. k .. " " .. tostring(event.detail[k]) .. ", want " .. w)
+						eq(
+							near(event.detail[k], w),
+							true,
+							what .. ": event detail " .. k .. " " .. tostring(event.detail[k]) .. ", want " .. w
+						)
 						detail[k] = event.detail[k]
 					end
 				end
@@ -649,12 +653,22 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 			version .. ": a touch's kind first"
 		)
 		eq(touch("move", "fb", "left", 5, 0), {
-			{ e = "dragstart", s = "board", t = "fa", detail = { c = 1, r = 0, finger = f, pointer = newer and "touch" or nil } },
+			{
+				e = "dragstart",
+				s = "board",
+				t = "fa",
+				detail = { c = 1, r = 0, finger = f, pointer = newer and "touch" or nil },
+			},
 			{ e = "drag", s = "board", t = "fb", detail = { c = 5, r = 0, finger = f } },
 		})
 		eq(touch("down", "fb", "right", 8, 0), {}, "a second finger")
 		eq(touch("move", "fa", "right", 2, 1), {
-			{ e = "dragstart", s = "board", t = "fb", detail = { c = 8, r = 0, finger = newer and 1 or nil, pointer = newer and "touch" or nil } },
+			{
+				e = "dragstart",
+				s = "board",
+				t = "fb",
+				detail = { c = 8, r = 0, finger = newer and 1 or nil, pointer = newer and "touch" or nil },
+			},
 			{ e = "drag", s = "board", t = "fa", detail = { c = 2, r = 1, finger = newer and 1 or nil } },
 		})
 		eq(touch("up", "fa", "right", 2, 1), {
@@ -668,33 +682,44 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 		if newer then
 			eq(gesture, {
 				{ e = "dragend", s = "board", detail = { c = 5, r = 0, finger = 0, cut = true } },
-				{ e = "gesturestart", s = "board", t = "map", detail = { c = 3, r = 0, fingers = 2, pointer = "touch" } },
+				{
+					e = "gesturestart",
+					s = "board",
+					t = "map",
+					detail = { c = 3, r = 0, fingers = 2, pointer = "touch" },
+				},
 			}, "it takes over the drag")
 			eq(events(host:gesture("board", "change", nil, { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 })), {
-				{ e = "gesture", s = "board", t = "map", detail = { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 } },
+				{
+					e = "gesture",
+					s = "board",
+					t = "map",
+					detail = { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 },
+				},
 			})
 			eq(events(host:gesture("board", "end", nil, { c = 4, r = 0, fingers = 2, scale = 2 })), {
-				{ e = "gestureend", s = "board", t = "map", detail = { c = 4, r = 0, fingers = 2, scale = 2, angle = 0 } },
+				{
+					e = "gestureend",
+					s = "board",
+					t = "map",
+					detail = { c = 4, r = 0, fingers = 2, scale = 2, angle = 0 },
+				},
 			})
 		else
 			eq(gesture, {}, "0.9 reads no gesture")
 		end
-		local out, used = host:pointer("board", "wheel", "fb", nil, { c = 6, r = 1, by = { 0, -1 }, mods = hotty.MOD_CTRL })
+		local out, used =
+			host:pointer("board", "wheel", "fb", nil, { c = 6, r = 1, by = { 0, -1 }, mods = hotty.MOD_CTRL })
 		eq(used, newer, "the wheel is the element's in 0.10 only")
-		eq(
-			events(out),
-			newer
-					and {
-						{ e = "pointer", detail = { pointer = "mouse" } },
-						{
-							e = "wheel",
-							s = "board",
-							t = "map",
-							detail = { dx = 0, dy = -18, c = 6, r = 1, mods = 4, pointer = "mouse", precise = true },
-						},
-					}
-				or {}
-		)
+		eq(events(out), newer and {
+			{ e = "pointer", detail = { pointer = "mouse" } },
+			{
+				e = "wheel",
+				s = "board",
+				t = "map",
+				detail = { dx = 0, dy = -18, c = 6, r = 1, mods = 4, pointer = "mouse", precise = true },
+			},
+		} or {})
 		out = host:pointer("board", "down", "ok", nil, { c = 12, r = 0, pointer = "pen" })
 		eq(events(out)[1], newer and { e = "pointer", detail = { pointer = "pen" } } or nil, "a pen now")
 	end

@@ -683,7 +683,8 @@ local function begin_pointer(host, surface, state, node, button, at)
 	end
 	if drag then
 		down.moving = true
-		out = out .. host:event(surface, "dragstart", doc.id(drag), vim.tbl_extend("force", down.start, { pointer = kind }))
+		out = out
+			.. host:event(surface, "dragstart", doc.id(drag), vim.tbl_extend("force", down.start, { pointer = kind }))
 	end
 	return out .. focus_click(host, surface, activation)
 end
@@ -817,7 +818,8 @@ function M.touch(host, surface, phase, target, label, at)
 		host.fingers[n] = f
 		if drag then
 			f.steps_x, f.steps_y = step_counts(drag)
-			f.start = drag_cell(host, { surface = surface, drag = drag, steps_x = f.steps_x, steps_y = f.steps_y }, nil, at)
+			f.start =
+				drag_cell(host, { surface = surface, drag = drag, steps_x = f.steps_x, steps_y = f.steps_y }, nil, at)
 			f.start.finger = n
 			f.last_cell, f.last_target = f.start, drag_target(node)
 		end
@@ -855,7 +857,12 @@ function M.touch(host, surface, phase, target, label, at)
 		local out = ""
 		if not f.moving then
 			f.moving = true
-			out = host:event(f.surface, "dragstart", doc.id(f.drag), vim.tbl_extend("force", f.start, { pointer = hotty.POINTER_TOUCH }))
+			out = host:event(
+				f.surface,
+				"dragstart",
+				doc.id(f.drag),
+				vim.tbl_extend("force", f.start, { pointer = hotty.POINTER_TOUCH })
+			)
 		end
 		local t = drag_target(over)
 		if t == f.last_target and cell.c == f.last_cell.c and cell.r == f.last_cell.r then
@@ -874,14 +881,25 @@ function M.touch(host, surface, phase, target, label, at)
 		if over and drag_source(over, true) == f.drag then
 			local owner = click_target(over)
 			if owner then
-				out = out .. activate(host, f.surface, owner, { area = area_of(host, f.surface, owner), pointer = hotty.POINTER_TOUCH })
+				out = out
+					.. activate(
+						host,
+						f.surface,
+						owner,
+						{ area = area_of(host, f.surface, owner), pointer = hotty.POINTER_TOUCH }
+					)
 			end
 		end
 		return out
 	end
 	local owner = over and click_target(primary_target(host.docs[f.surface].tree, over))
 	if owner then
-		return activate(host, f.surface, owner, { area = area_of(host, f.surface, owner), mods = mods, pointer = hotty.POINTER_TOUCH })
+		return activate(
+			host,
+			f.surface,
+			owner,
+			{ area = area_of(host, f.surface, owner), mods = mods, pointer = hotty.POINTER_TOUCH }
+		)
 	end
 	return ""
 end
@@ -915,7 +933,12 @@ function M.gesture(host, surface, phase, target, g)
 			if f.surface == surface and f.moving then
 				local last = f.last_cell
 				out = out
-					.. host:event(surface, "dragend", nil, { c = last.c, r = last.r, x = last.x, y = last.y, finger = n, cut = true })
+					.. host:event(
+						surface,
+						"dragend",
+						nil,
+						{ c = last.c, r = last.r, x = last.x, y = last.y, finger = n, cut = true }
+					)
 				f.moving, f.drag = false, nil
 			end
 		end

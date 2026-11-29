@@ -563,28 +563,31 @@ test("a caps event folds into the host's capabilities, and the limit follows", f
 	eq(s.limit, 48)
 end)
 
-test("a pointer event: the kind kept beside the capabilities, the mouse until the first and for a kind unknown", function()
-	local got = {}
-	local p, ctx = new_plx(), new_ctx(CAPS)
-	local s = hplx.session(nil, {
-		plx = p,
-		on_pointer = function(kind)
-			got[#got + 1] = kind
-		end,
-	})
-	s:attach(ctx)
-	eq(s.pointer, hotty.POINTER_MOUSE)
-	local function pointer(kind)
-		return s:hotty(ctx, hotty.encode({ { "a", "ev" }, { "e", "pointer" } }, mp.pack({ pointer = kind })))
+test(
+	"a pointer event: the kind kept beside the capabilities, the mouse until the first and for a kind unknown",
+	function()
+		local got = {}
+		local p, ctx = new_plx(), new_ctx(CAPS)
+		local s = hplx.session(nil, {
+			plx = p,
+			on_pointer = function(kind)
+				got[#got + 1] = kind
+			end,
+		})
+		s:attach(ctx)
+		eq(s.pointer, hotty.POINTER_MOUSE)
+		local function pointer(kind)
+			return s:hotty(ctx, hotty.encode({ { "a", "ev" }, { "e", "pointer" } }, mp.pack({ pointer = kind })))
+		end
+		eq(pointer("touch"), true)
+		eq(s.pointer, hotty.POINTER_TOUCH)
+		pointer("eraser")
+		eq(s.pointer, hotty.POINTER_MOUSE, "a kind it does not know")
+		eq(table.concat(got, " "), "touch mouse")
+		s:hotty_caps(ctx, CAPS)
+		eq(s.pointer, hotty.POINTER_MOUSE, "another host: the mouse again")
 	end
-	eq(pointer("touch"), true)
-	eq(s.pointer, hotty.POINTER_TOUCH)
-	pointer("eraser")
-	eq(s.pointer, hotty.POINTER_MOUSE, "a kind it does not know")
-	eq(table.concat(got, " "), "touch mouse")
-	s:hotty_caps(ctx, CAPS)
-	eq(s.pointer, hotty.POINTER_MOUSE, "another host: the mouse again")
-end)
+)
 
 test("limits.surfaces: no room, until one goes out of view", function()
 	local s, ctx = setup({ raw = caps(1) })
