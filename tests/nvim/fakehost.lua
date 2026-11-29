@@ -7,10 +7,12 @@
 --     ESC 7 / ESC 8, so it knows where each placement lands, and an erase in
 --     display (ED 2 or 3) drops every placement, as hottyterm does;
 --   - the host (when native): the query, answered in the highest version it
---     shares with the query (versions, "0.9" and "0.8"; version names one) or
+--     shares with the query (versions, "0.10" and "0.9"; version names one) or
 --     with EVERSION, and every command, kept as
 --     surfaces and placements, with replies as SPEC §3.6 has them. It lays
---     nothing out: r=auto gets auto_rows;
+--     nothing out: r=auto gets auto_rows. A 0.9 session hears 0.9's events
+--     (HOST.md §5): no pointer event, no pointer, finger or cut in a detail,
+--     and no gesture or wheel read from data-on;
 --   - not a host, a multiplexer's pane with no terminal attached: it holds a
 --     query that asks for a late answer (SPEC §4), until another query takes
 --     its place, and become_host answers it as the host does.
@@ -49,7 +51,7 @@ function M.new(opts)
 		native = opts.native ~= false,
 		lenient = opts.lenient == true,
 		-- the versions it speaks, highest first; the session's is the one it answered
-		versions = opts.version and { opts.version } or opts.versions or { "0.9", "0.8" },
+		versions = opts.version and { opts.version } or opts.versions or { "0.10", "0.9" },
 		session = nil,
 		caps = opts.caps,
 		platform = opts.platform,
@@ -71,6 +73,9 @@ function M.new(opts)
 		held_query = nil, -- its control
 		withdrawn = 0, -- queries that took a held one's place and wanted no answer
 		problems = {},
+		heard = nil, -- the kind of pointer the program last heard of (SPEC §9)
+		fingers = {}, -- finger number to its touch: { surface, node, drag, moving, ... }
+		gestures = {}, -- surface to the gesture on it: { target, fingers, ... }
 	}, Host)
 end
 
@@ -162,14 +167,50 @@ end
 function Host:cancel_pointer(surface, report)
 	local down = self.pointer_button
 	if not down or down.surface ~= surface then
-		return ""
+		return self:cancel_touches(surface, report)
 	end
 	self.pointer_button = nil
 	if report and down.moving then
 		local last = down.last_cell or down.start
-		return self:event(surface, "dragend", nil, { c = last.c, r = last.r, mods = last.mods, x = last.x, y = last.y })
+		return self:event(
+			surface,
+			"dragend",
+			nil,
+			{ c = last.c, r = last.r, mods = last.mods, x = last.x, y = last.y, cut = true }
+		) .. self:cancel_touches(surface, report)
 	end
-	return ""
+	return self:cancel_touches(surface, report)
+end
+
+-- What ends a drag early ends each finger's drag on the surface, and its
+-- gesture (SPEC §9.1, §9.8): a dragend with cut, a gestureend.
+function Host:cancel_touches(surface, report)
+	local out = {}
+	for n, f in pairs(self.fingers) do
+		if f.surface == surface then
+			self.fingers[n] = nil
+			if report and f.moving then
+				local last = f.last_cell
+				out[#out + 1] = self:event(surface, "dragend", nil, {
+					c = last.c,
+					r = last.r,
+					mods = last.mods,
+					x = last.x,
+					y = last.y,
+					finger = n,
+					cut = true,
+				})
+			end
+		end
+	end
+	local g = self.gestures[surface]
+	if g then
+		self.gestures[surface] = nil
+		if report then
+			out[#out + 1] = self:event(surface, "gestureend", g.target, g.last)
+		end
+	end
+	return table.concat(out)
 end
 
 local function decimal(value)
@@ -484,8 +525,23 @@ function Host:feed(data)
 	return table.concat(out)
 end
 
+-- The fields of a detail a 0.9 session has none of (HOST.md §5).
+local NEWER = { "pointer", "finger", "cut" }
+
 --- An event, as the host sends it; detail is a table, written as msgpack.
+--- In a 0.9 session, without what 0.10 added to it: a detail left with no
+--- field goes out with no payload (SPEC §9).
 function Host:event(surface, kind, target, detail)
+	if detail and self.session == "0.9" then
+		local had = next(detail) ~= nil
+		detail = vim.tbl_extend("force", {}, detail)
+		for _, k in ipairs(NEWER) do
+			detail[k] = nil
+		end
+		if had and next(detail) == nil then
+			detail = nil
+		end
+	end
 	local body = detail and mp.pack(detail) or nil
 	local ctl = { { "a", "ev" }, { "s", surface }, { "e", kind } }
 	if target and target ~= "" then
@@ -499,9 +555,41 @@ function Host:key(key)
 	return input.key(self, key)
 end
 
---- Play named-element pointer input with the cells supplied by the test.
+--- Play named-element pointer input with the cells supplied by the test:
+--- phase "down", "move", "up", or "wheel" (at.by, {columns, rows}, and
+--- at.precise). at.pointer is the kind of pointer, "mouse" when absent.
+--- Returns the events, and for a wheel whether the surface took it.
 function Host:pointer(surface, phase, target, button, at)
 	return input.pointer(self, surface, phase, target, button or hotty.BUTTON_PRIMARY, at or {})
+end
+
+--- The pointer event, when the program asked for it with a query answered
+--- in 0.10, and kind is another than the one it last heard of (SPEC §9):
+--- what comes first, before everything the input makes.
+function Host:pointer_kind(kind)
+	if self.session ~= "0.10" or self.heard == kind then
+		return ""
+	end
+	self.heard = kind
+	return hotty.encode({ { "a", "ev" }, { "e", "pointer" } }, mp.pack({ pointer = kind }))
+end
+
+--- Play a finger (SPEC §9.1): phase "down", "move" or "up"; finger, the
+--- test's label for it; at the cell, as for pointer. A finger on an element
+--- with drag in its data-on drags it at its first move, each event with the
+--- finger's number, the lowest no finger down holds; one that lifts without
+--- moving is a tap: its press and its click. It lays nothing out, so it
+--- decides no pan: a finger anywhere else does nothing.
+function Host:finger(surface, phase, target, finger, at)
+	return input.touch(self, surface, phase, target, finger or 0, at or {})
+end
+
+--- Play a gesture on an element with gesture in its data-on (SPEC §9.8):
+--- phase "start", "change" or "end", and g the detail's fields, { c, r,
+--- x, y, scale, angle, fingers, mods, pointer }. Its start cuts every
+--- finger's drag on the surface short.
+function Host:gesture(surface, phase, target, g)
+	return input.gesture(self, surface, phase, target, g or {})
 end
 
 --- The terminal becomes a host, as one attaching to a multiplexer's pane
@@ -524,6 +612,7 @@ function Host:forget()
 	self.resources, self.touch, self.screen = {}, { main = {}, alternate = {} }, "main"
 	self.session, self.held, self.held_query = nil, nil, nil
 	self.keyboard, self.focused, self.prefix, self.pointer_button, self.held_buttons = nil, nil, nil, nil, nil
+	self.heard, self.fingers, self.gestures = nil, {}, {}
 end
 
 --- The commands logged, of action a (and surface s).

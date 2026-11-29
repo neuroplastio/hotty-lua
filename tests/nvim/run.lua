@@ -192,7 +192,7 @@ test("a host: detected native, with its capabilities", function(spawn)
 		return t.lua("return T.mode") == "native"
 	end, "native")
 	eq(t.lua("return T.host"), "fake")
-	eq(t.lua("return T.term.caps.v"), "0.9")
+	eq(t.lua("return T.term.caps.v"), "0.10")
 	eq(t.host.queries, 1)
 	eq(t.host.problems, {})
 	return t
@@ -232,7 +232,7 @@ test(
 		wait(function()
 			return t.host.placements["t-card"] ~= nil
 		end, "the card's placement")
-		eq(t.lua("return T.term.caps.v"), "0.9")
+		eq(t.lua("return T.term.caps.v"), "0.10")
 		eq(t.host.queries, 1)
 		eq(t.host.problems, {})
 		return t
@@ -377,15 +377,38 @@ local function vector_body(value)
 	return json.is_array(value) and mp.array(out) or out
 end
 
+-- The fake host's cell, in CSS pixels: a wheel's pixels are written in
+-- cells in the vectors (conformance/README.md, Pointer).
+local CELL_W, CELL_H = 9, 18
+
+-- Whether a float of a detail matches the vector's: within 1%, or 0.01
+-- where it is under 1 (conformance/README.md).
+local function near(got, want)
+	return type(got) == "number" and math.abs(got - want) <= math.max(0.01, math.abs(want) * 0.01)
+end
+
+local FLOATS = { dx = CELL_W, dy = CELL_H, scale = 1, angle = 1 }
+
 local function check_events(events, expected, what)
 	eq(#events, #expected, what .. ": number of events")
 	for j, event in ipairs(events) do
 		local want = expected[j]
 		eq(event.e, want.e, what .. ": event kind")
-		eq(event.s, want.s, what .. ": event surface")
+		eq(event.s, want.s ~= vim.NIL and want.s or nil, what .. ": event surface")
 		eq(event.t, want.t ~= vim.NIL and want.t or nil, what .. ": event target")
 		if want.detail ~= nil then
-			eq(event.detail, want.detail ~= vim.NIL and want.detail or nil, what .. ": event detail")
+			local detail = want.detail ~= vim.NIL and want.detail or nil
+			if detail and event.detail then
+				detail = vim.tbl_extend("force", {}, detail)
+				for k, unit in pairs(FLOATS) do
+					if detail[k] ~= nil then
+						local w = detail[k] * ((k == "dx" or k == "dy") and unit or 1)
+						eq(near(event.detail[k], w), true, what .. ": event detail " .. k .. " " .. tostring(event.detail[k]) .. ", want " .. w)
+						detail[k] = event.detail[k]
+					end
+				end
+			end
+			eq(event.detail, detail, what .. ": event detail")
 		end
 	end
 end
@@ -444,7 +467,7 @@ local function check_inspect(host, step, what)
 end
 
 local pointerfixtures = require("pointerfixtures")
-local HOST_REQUIRES = { ["speaks-0.8"] = true, ["menu-key"] = true }
+local HOST_REQUIRES = { ["speaks-0.9"] = true, ["menu-key"] = true }
 
 test("the fake host runs protocol vectors with explicit pointer fixtures", function()
 	local hotty = require("hotty")
@@ -490,7 +513,11 @@ test("the fake host runs protocol vectors with explicit pointer fixtures", funct
 						end
 					elseif step.pointer then
 						assert(boxes, "missing pointer fixture")
-						out = pointer(step)
+						local used
+						out, used = pointer(step)
+						if step.pointer == "wheel" and step.terminal ~= nil then
+							eq(not used, step.terminal, what .. ": reached the terminal")
+						end
 					elseif step.inspect then
 						check_inspect(host, step, what)
 					else
@@ -538,7 +565,7 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 		<a id=link href="next" data-on="aux">Next</a>
 	]]
 	local secondary, middle = hotty.BUTTON_SECONDARY, hotty.BUTTON_MIDDLE
-	for _, version in ipairs({ "0.8", "0.9" }) do
+	for _, version in ipairs({ "0.9", "0.10" }) do
 		local host = fakehost.new({ version = version })
 		host:feed(hotty.query())
 		host:feed(hotty.doc("card", html))
@@ -548,53 +575,128 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 			local _, events = host_messages(host:pointer("card", phase, target, button, at or ctx))
 			return events
 		end
-		local legacy = version == "0.8"
-		eq(pointer("down", "menu", secondary, { c = 2, r = 0, area = area, mods = hotty.MOD_SHIFT }), {})
+		-- A 0.9 session hears no kind (HOST.md §5).
+		local kind = version == "0.10" and "mouse" or nil
+		eq(
+			pointer("down", "menu", secondary, { c = 2, r = 0, area = area, mods = hotty.MOD_SHIFT }),
+			kind and { { e = "pointer", detail = { pointer = "mouse" } } } or {},
+			"the pointer event comes first, in 0.10 only"
+		)
 		eq(pointer("up", "menu", secondary), {})
 		eq(host.focused.attrs.id, "menu")
 		eq(pointer("down", "menu", secondary), {
-			{
-				e = legacy and "press" or "contextmenu",
-				s = "card",
-				t = "menu",
-				detail = { button = legacy and secondary or nil, c = 2, r = 0, area = area },
-			},
+			{ e = "contextmenu", s = "card", t = "menu", detail = { c = 2, r = 0, area = area, pointer = kind } },
 		})
 		eq(pointer("up", "menu", secondary), {})
 		eq(pointer("down", "aux", middle), {})
-		if legacy then
-			eq(pointer("up", "aux", middle), {})
-			eq(host:key("context_menu"), false)
-		else
-			eq(pointer("up", "aux", middle), {
-				{
-					e = "auxclick",
-					s = "card",
-					t = "aux",
-					detail = { button = middle, c = 2, r = 0, area = area, value = "close" },
-				},
-			})
-			eq(pointer("down", "link", middle), {})
-			eq(pointer("up", "menu", middle), {})
-			eq(pointer("down", "outer", secondary), {})
-			eq(pointer("up", "menu", secondary), {}, "the inner contextmenu wins at release")
-			eq(pointer("down", "outer", secondary), {})
-			eq(pointer("up", "outer", secondary)[1].detail.button, secondary)
-			eq(pointer("down", "aux", middle), {})
-			eq(pointer("move", "menu", middle, { c = 3, r = 0, past_slop = false }), {})
-			local drag = pointer("move", "menu", middle, { c = 5, r = 1 })
-			eq(drag, {
-				{ e = "dragstart", s = "card", t = "aux", detail = { button = middle, c = 2, r = 0 } },
-				{ e = "drag", s = "card", t = "outer", detail = { c = 5, r = 1 } },
-			})
-			eq(pointer("up", "aux", middle), {
-				{ e = "dragend", s = "card", t = "aux", detail = { c = 2, r = 0 } },
-			})
-			local used, out = host:key("shift+f10")
-			eq(used, true)
-			local _, events = host_messages(out)
-			eq(events, { { e = "contextmenu", s = "card", t = "menu" } })
+		eq(pointer("up", "aux", middle), {
+			{
+				e = "auxclick",
+				s = "card",
+				t = "aux",
+				detail = { button = middle, c = 2, r = 0, area = area, value = "close" },
+			},
+		})
+		eq(pointer("down", "link", middle), {})
+		eq(pointer("up", "menu", middle), {})
+		eq(pointer("down", "outer", secondary), {})
+		eq(pointer("up", "menu", secondary), {}, "the inner contextmenu wins at release")
+		eq(pointer("down", "outer", secondary), {})
+		eq(pointer("up", "outer", secondary)[1].detail.button, secondary)
+		eq(pointer("down", "aux", middle), {})
+		eq(pointer("move", "menu", middle, { c = 3, r = 0, past_slop = false }), {})
+		local drag = pointer("move", "menu", middle, { c = 5, r = 1 })
+		eq(drag, {
+			{ e = "dragstart", s = "card", t = "aux", detail = { button = middle, c = 2, r = 0, pointer = kind } },
+			{ e = "drag", s = "card", t = "outer", detail = { c = 5, r = 1 } },
+		})
+		eq(pointer("up", "aux", middle), {
+			{ e = "dragend", s = "card", t = "aux", detail = { c = 2, r = 0 } },
+		})
+		local used, out = host:key("shift+f10")
+		eq(used, true)
+		local _, events = host_messages(out)
+		eq(events, { { e = "contextmenu", s = "card", t = "menu" } })
+	end
+end)
+
+test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (SDK.md §4.4)", function()
+	local hotty = require("hotty")
+	for _, version in ipairs({ "0.10", "0.9" }) do
+		local newer = version == "0.10"
+		local host = fakehost.new({ version = version })
+		host:feed(hotty.query())
+		host:feed(hotty.doc(
+			"board",
+			[[
+			<div id=map data-on="gesture wheel">
+				<i id=fa data-on=drag>a</i><i id=fb data-on=drag>b</i><b id=ok data-on=click>ok</b>
+			</div>
+		]]
+		))
+		host:feed(hotty.place("board", { cols = 20, rows = 4 }))
+		local function events(out)
+			local _, evs = host_messages(out)
+			return evs
 		end
+		local function touch(phase, target, finger, c, r)
+			return events(host:finger("board", phase, target, finger, { c = c, r = r }))
+		end
+		local f = newer and 0 or nil
+		eq(
+			touch("down", "fa", "left", 1, 0),
+			newer and { { e = "pointer", detail = { pointer = "touch" } } } or {},
+			version .. ": a touch's kind first"
+		)
+		eq(touch("move", "fb", "left", 5, 0), {
+			{ e = "dragstart", s = "board", t = "fa", detail = { c = 1, r = 0, finger = f, pointer = newer and "touch" or nil } },
+			{ e = "drag", s = "board", t = "fb", detail = { c = 5, r = 0, finger = f } },
+		})
+		eq(touch("down", "fb", "right", 8, 0), {}, "a second finger")
+		eq(touch("move", "fa", "right", 2, 1), {
+			{ e = "dragstart", s = "board", t = "fb", detail = { c = 8, r = 0, finger = newer and 1 or nil, pointer = newer and "touch" or nil } },
+			{ e = "drag", s = "board", t = "fa", detail = { c = 2, r = 1, finger = newer and 1 or nil } },
+		})
+		eq(touch("up", "fa", "right", 2, 1), {
+			{ e = "dragend", s = "board", t = "fa", detail = { c = 2, r = 1, finger = newer and 1 or nil } },
+		})
+		eq(touch("down", "ok", "tap", 12, 0), {}, "the free number")
+		eq(touch("up", "ok", "tap", 12, 0), {
+			{ e = "click", s = "board", t = "ok", detail = newer and { pointer = "touch" } or nil },
+		})
+		local gesture = events(host:gesture("board", "start", "fa", { c = 3, r = 0, fingers = 2 }))
+		if newer then
+			eq(gesture, {
+				{ e = "dragend", s = "board", detail = { c = 5, r = 0, finger = 0, cut = true } },
+				{ e = "gesturestart", s = "board", t = "map", detail = { c = 3, r = 0, fingers = 2, pointer = "touch" } },
+			}, "it takes over the drag")
+			eq(events(host:gesture("board", "change", nil, { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 })), {
+				{ e = "gesture", s = "board", t = "map", detail = { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 } },
+			})
+			eq(events(host:gesture("board", "end", nil, { c = 4, r = 0, fingers = 2, scale = 2 })), {
+				{ e = "gestureend", s = "board", t = "map", detail = { c = 4, r = 0, fingers = 2, scale = 2, angle = 0 } },
+			})
+		else
+			eq(gesture, {}, "0.9 reads no gesture")
+		end
+		local out, used = host:pointer("board", "wheel", "fb", nil, { c = 6, r = 1, by = { 0, -1 }, mods = hotty.MOD_CTRL })
+		eq(used, newer, "the wheel is the element's in 0.10 only")
+		eq(
+			events(out),
+			newer
+					and {
+						{ e = "pointer", detail = { pointer = "mouse" } },
+						{
+							e = "wheel",
+							s = "board",
+							t = "map",
+							detail = { dx = 0, dy = -18, c = 6, r = 1, mods = 4, pointer = "mouse", precise = true },
+						},
+					}
+				or {}
+		)
+		out = host:pointer("board", "down", "ok", nil, { c = 12, r = 0, pointer = "pen" })
+		eq(events(out)[1], newer and { e = "pointer", detail = { pointer = "pen" } } or nil, "a pen now")
 	end
 end)
 
@@ -617,18 +719,19 @@ test("primary drag starts before focus changes and clicks its named source on re
 		return events
 	end
 	eq(pointer("down", "drag"), {
-		{ e = "press", s = "card", t = "drag" },
-		{ e = "dragstart", s = "card", t = "drag", detail = { c = 1, r = 1 } },
+		{ e = "pointer", detail = { pointer = "mouse" } },
+		{ e = "press", s = "card", t = "drag", detail = { pointer = "mouse" } },
+		{ e = "dragstart", s = "card", t = "drag", detail = { c = 1, r = 1, pointer = "mouse" } },
 		{ e = "change", s = "card", t = "field", detail = { value = "x", rev = 1 } },
 		{ e = "focus", s = "card", t = "drag" },
 	})
 	local child = require("document").find(host.docs.card.tree, "child").children[1]
 	eq(pointer("up", child), {
 		{ e = "dragend", s = "card", t = "drag", detail = { c = 1, r = 1 } },
-		{ e = "click", s = "card", t = "drag", detail = {} },
+		{ e = "click", s = "card", t = "drag", detail = { pointer = "mouse" } },
 	})
 	eq(pointer("down", child), {
-		{ e = "press", s = "card", t = "child" },
+		{ e = "press", s = "card", t = "child", detail = { pointer = "mouse" } },
 		{ e = "focus", s = "card", t = "drag" },
 	})
 end)
@@ -651,12 +754,13 @@ test("primary label clicks focus and activate associated controls", function()
 		return events
 	end
 	eq(pointer("down", "explicit"), {
-		{ e = "press", s = "card", t = "explicit" },
+		{ e = "pointer", detail = { pointer = "mouse" } },
+		{ e = "press", s = "card", t = "explicit", detail = { pointer = "mouse" } },
 		{ e = "focus", s = "card", t = "field" },
 	})
 	eq(pointer("up", "explicit"), {})
 	eq(pointer("down", "text"), {
-		{ e = "press", s = "card", t = "text" },
+		{ e = "press", s = "card", t = "text", detail = { pointer = "mouse" } },
 		{ e = "focus", s = "card", t = "box" },
 	})
 	eq(pointer("up", "text"), {
@@ -816,14 +920,15 @@ test("the host answers in the highest version a query shares, EVERSION when none
 		return r.code .. " " .. r.detail
 	end
 	local host = fakehost.new()
-	eq(answer(host, "0.8,0.9"), "0.9")
-	eq(host.session, "0.9")
-	eq(answer(host, "0.8"), "0.8")
-	eq(host.session, "0.8", "the negotiated 0.8 session")
+	eq(answer(host, "0.9,0.10"), "0.10")
+	eq(host.session, "0.10")
+	eq(answer(host, "0.10,0.9"), "0.10", "compared as numbers, in any order")
 	eq(answer(host, "0.9"), "0.9")
-	eq(answer(host, "0.5"), "EVERSION 0.9,0.8")
-	eq(answer(fakehost.new({ version = "0.9" }), "0.8"), "EVERSION 0.9")
-	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.8,0.9\27\\\27[c")
+	eq(host.session, "0.9", "the negotiated 0.9 session")
+	eq(answer(host, "0.10"), "0.10")
+	eq(answer(host, "0.8"), "EVERSION 0.10,0.9")
+	eq(answer(fakehost.new({ version = "0.10" }), "0.9"), "EVERSION 0.10")
+	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.9,0.10\27\\\27[c")
 end)
 
 test("a full reset ends the fake host session, including a split ESC c", function()
@@ -833,7 +938,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		host:feed(hotty.query())
 		host:feed(hotty.doc("old", "<p>old</p>", { q = 2 }))
 		host:feed(hotty.place("old", { cols = 10, rows = 1 }, { q = 2 }))
-		eq(host.session, "0.9")
+		eq(host.session, "0.10")
 		if split then
 			host:feed("\27")
 			host:feed("c")
@@ -845,7 +950,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		eq(host.placements, {})
 		eq(host.flags, {})
 		host:feed(hotty.query())
-		eq(host.session, "0.9")
+		eq(host.session, "0.10")
 	end
 end)
 
@@ -926,8 +1031,8 @@ test("a click reaches the surface's handler, whose delta reaches the host", func
 	return t
 end)
 
-test("a secondary press reaches the handler with its button and cell", function(spawn)
-	local t = spawn({ version = "0.8" })
+test("a press with a button and a cell, as an 0.8 host sent them, reaches the handler", function(spawn)
+	local t = spawn()
 	card(t)
 	t.send(t.host:event("t-card", "press", "go", { button = 2, c = 3, r = -1 }))
 	wait(function()
@@ -1191,6 +1296,25 @@ test("a caps event folds into the terminal's capabilities", function(spawn)
 	end, "the new cell")
 	eq(t.lua("return T.term.caps.host"), "fake", "what it leaves out stays")
 	eq(t.lua("return T.session.limit"), 5)
+	return t
+end)
+
+test("a pointer event: the terminal keeps the kind, the mouse until the first and for a kind unknown", function(spawn)
+	local t = spawn()
+	card(t)
+	local mp = require("msgpack_writer")
+	local function pointer(kind)
+		return require("hotty").encode({ { "a", "ev" }, { "e", "pointer" } }, mp.pack({ pointer = kind }))
+	end
+	eq(t.lua("return T.term.pointer"), "mouse")
+	t.send(pointer("touch"))
+	wait(function()
+		return t.lua("return T.term.pointer") == "touch"
+	end, "the touch")
+	t.send(pointer("eraser"))
+	wait(function()
+		return t.lua("return T.term.pointer") == "mouse"
+	end, "a kind it does not know")
 	return t
 end)
 

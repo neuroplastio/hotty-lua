@@ -76,6 +76,9 @@ local fixtures = {
 	["p belongs to the surface"] = { { "p", 0, 0, 30, 1 } },
 	["a prefix ends when the surface loses the keyboard"] = { { "b", 0, 0, 4, 1 }, { "c", 0, 1, 4, 1 } },
 	["a click carries the modifier keys"] = click,
+	["the pointer event, asked for by the query"] = { { "b", 0, 0, 10, 1 } },
+	["a wheel over an element with wheel"] = { { "cv", 0, 0, 10, 2 }, { "n", 0, 2, 10, 1 } },
+	["in a 0.9 session the events are 0.9's"] = { { "b", 0, 0, 10, 1 }, { "cv", 0, 1, 10, 1 } },
 }
 
 local M = {}
@@ -176,7 +179,7 @@ function M.new(host, boxes)
 			step.pointer,
 			target,
 			step.button,
-			{ c = c, r = r, mods = mods, outside = outside }
+			{ c = c, r = r, mods = mods, outside = outside, by = step.by, precise = step.precise }
 		)
 	end
 end

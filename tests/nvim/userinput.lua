@@ -1,6 +1,7 @@
 -- The fake host's keyboard and named-element pointer input.
 local hotty = require("hotty")
 local doc = require("document")
+local mp = require("msgpack_writer")
 
 local M = {}
 local unpack = table.unpack or unpack
@@ -122,7 +123,6 @@ end
 
 local function keymap(host, tree, node)
 	local inner, chain = {}, {}
-	local key_attr = host.session == "0.8" and "data-keys" or "data-keys-inner"
 	local reader = doc.reader(node)
 	local parent = node and node.parent
 	if not node then
@@ -138,7 +138,7 @@ local function keymap(host, tree, node)
 		parent = parent.parent
 	end
 	for i = #chain, 1, -1 do
-		inner[#inner + 1] = chain[i].attrs[key_attr] or ""
+		inner[#inner + 1] = chain[i].attrs["data-keys-inner"] or ""
 	end
 	return hotty.resolve(host.platform, reader, node and node.attrs["data-keys"], unpack(inner))
 end
@@ -344,7 +344,7 @@ function M.key(host, name)
 	elseif not current then
 		return false, ""
 	end
-	if host.session ~= "0.8" and (key == "shift+f10" or key == "context_menu") then
+	if key == "shift+f10" or key == "context_menu" then
 		local target = doc.ancestor(current, function(n)
 			return doc.on(n, "contextmenu")
 		end)
@@ -626,20 +626,20 @@ local function begin_pointer(host, surface, state, node, button, at)
 		return button == hotty.BUTTON_PRIMARY and M.blur(host) or ""
 	end
 	local primary = button == hotty.BUTTON_PRIMARY
-	local legacy = host.session == "0.8"
+	local kind = at.pointer or hotty.POINTER_MOUSE
 	if button == 5 or (not primary and bit.band(mods, hotty.MOD_SHIFT) ~= 0) then
 		return ""
 	end
 	local owner, activation
 	if button == hotty.BUTTON_SECONDARY then
-		owner = legacy and opted(node, "secondary") or not legacy and right_target(node)
-		if owner and (legacy or not doc.on(owner, "rightbutton")) then
+		owner = right_target(node)
+		if owner and not doc.on(owner, "rightbutton") then
 			local id = doc.id(owner)
-			return host:event(surface, legacy and "press" or "contextmenu", id, {
+			return host:event(surface, "contextmenu", id, {
 				c = at.c,
 				r = at.r,
 				mods = mods ~= 0 and mods or nil,
-				button = legacy and button or nil,
+				pointer = kind,
 				area = id and area_of(host, surface, owner, at) or nil,
 			})
 		end
@@ -649,7 +649,7 @@ local function begin_pointer(host, surface, state, node, button, at)
 		end
 		activation = primary_target(state.tree, node)
 		owner = click_target(activation)
-	elseif not legacy then
+	else
 		owner = aux_target(node)
 	end
 	if not primary and not owner then
@@ -659,7 +659,7 @@ local function begin_pointer(host, surface, state, node, button, at)
 	if not doc.id(drag or nil) then
 		drag = nil
 	end
-	local down = { surface = surface, button = button, owner = owner, drag = drag }
+	local down = { surface = surface, button = button, owner = owner, drag = drag, pointer = kind }
 	host.pointer_button = down
 	if drag then
 		down.steps_x, down.steps_y = step_counts(drag)
@@ -675,15 +675,15 @@ local function begin_pointer(host, surface, state, node, button, at)
 		local named = doc.ancestor(node, function(n)
 			return doc.id(n) ~= nil
 		end)
-		local detail = { area = area_of(host, surface, named, at), mods = mods ~= 0 and mods or nil }
+		local detail = { area = area_of(host, surface, named, at), mods = mods ~= 0 and mods or nil, pointer = kind }
 		if not named then
 			detail.area = nil
 		end
-		out = host:event(surface, "press", doc.id(named), next(detail) and detail or nil)
+		out = host:event(surface, "press", doc.id(named), detail)
 	end
 	if drag then
 		down.moving = true
-		out = out .. host:event(surface, "dragstart", doc.id(drag), down.start)
+		out = out .. host:event(surface, "dragstart", doc.id(drag), vim.tbl_extend("force", down.start, { pointer = kind }))
 	end
 	return out .. focus_click(host, surface, activation)
 end
@@ -701,7 +701,7 @@ local function move_drag(host, down, target, at)
 			return ""
 		end
 		down.moving = true
-		local detail = vim.tbl_extend("force", down.start, { button = down.button })
+		local detail = vim.tbl_extend("force", down.start, { button = down.button, pointer = down.pointer })
 		out = host:event(down.surface, "dragstart", doc.id(down.drag), detail)
 	end
 	local last = down.last
@@ -739,7 +739,7 @@ local function release_pointer(host, down, node, at)
 			and click_target(activation) == owner
 		then
 			local area = area_of(host, surface, owner, activation == node and at or nil)
-			out = out .. activate(host, surface, owner, { area = area, mods = mods })
+			out = out .. activate(host, surface, owner, { area = area, mods = mods, pointer = down.pointer })
 		end
 	elseif not down.moving then
 		local release
@@ -758,18 +758,206 @@ local function release_pointer(host, down, node, at)
 	return out
 end
 
+-- The wheel over an element with wheel in its data-on, and an id, is its
+-- own (SPEC §9.9): its CSS pixels, a cell's size for each cell of at.by, the
+-- pointer's cell and step. nil where the wheel is the terminal's: it lays
+-- nothing out, so nothing scrolls. A 0.9 session reads no wheel.
+local function wheel(host, surface, state, node, at)
+	local placement = host.placements[surface]
+	if host.session == "0.9" or not state or state.detached or not placement or at.outside then
+		return nil
+	end
+	local owner = opted(node, "wheel")
+	if not owner or not doc.id(owner) then
+		return nil
+	end
+	local cell = (host.caps and hotty.caps(host.caps) or {}).cell_css or { w = 9, h = 18 }
+	local by = at.by or { 0, 0 }
+	local detail = {
+		dx = mp.float(by[1] * cell.w),
+		dy = mp.float(by[2] * cell.h),
+		c = at.c,
+		r = at.r,
+		mods = (at.mods or 0) ~= 0 and at.mods or nil,
+		pointer = at.pointer or hotty.POINTER_MOUSE,
+		precise = at.precise ~= false,
+	}
+	local box = area_of(host, surface, owner)
+	if box then
+		local x, y = step_counts(owner)
+		detail.x = step_at(at.c, box.c, box.w, x)
+		detail.y = step_at(at.r, box.r, box.h, y)
+	end
+	return host:event(surface, "wheel", doc.id(owner), detail)
+end
+
+-- The lowest number no finger down holds (SPEC §9.1).
+local function free_finger(host)
+	local n = 0
+	while host.fingers[n] do
+		n = n + 1
+	end
+	return n
+end
+
+-- A finger, played as the test says (fakehost's Host:finger).
+function M.touch(host, surface, phase, target, label, at)
+	local state = host.docs[surface]
+	local node = state and (type(target) == "table" and target or doc.find(state.tree, target))
+	local mods = (at.mods or 0) ~= 0 and at.mods or nil
+	if phase == "down" then
+		local first = host:pointer_kind(hotty.POINTER_TOUCH)
+		local placement = host.placements[surface]
+		if not state or state.detached or not placement or at.outside then
+			return first
+		end
+		local n = free_finger(host)
+		local drag = drag_source(node, true)
+		local f = { label = label, surface = surface, node = node, drag = drag }
+		host.fingers[n] = f
+		if drag then
+			f.steps_x, f.steps_y = step_counts(drag)
+			f.start = drag_cell(host, { surface = surface, drag = drag, steps_x = f.steps_x, steps_y = f.steps_y }, nil, at)
+			f.start.finger = n
+			f.last_cell, f.last_target = f.start, drag_target(node)
+		end
+		local out = first
+		if placement.press then
+			local named = doc.ancestor(node, function(x)
+				return doc.id(x) ~= nil
+			end)
+			out = out
+				.. host:event(surface, "press", doc.id(named), {
+					area = named and area_of(host, surface, named, at) or nil,
+					mods = mods,
+					pointer = hotty.POINTER_TOUCH,
+				})
+		end
+		return out
+	end
+	local n, f
+	for i, x in pairs(host.fingers) do
+		if x.label == label then
+			n, f = i, x
+		end
+	end
+	if not f then
+		return ""
+	end
+	local down = { surface = f.surface, drag = f.drag, steps_x = f.steps_x, steps_y = f.steps_y }
+	local over = f.surface == surface and not at.outside and node or nil
+	if phase == "move" then
+		if not f.drag then
+			return ""
+		end
+		local cell = drag_cell(host, down, drag_target(over), at)
+		cell.finger = n
+		local out = ""
+		if not f.moving then
+			f.moving = true
+			out = host:event(f.surface, "dragstart", doc.id(f.drag), vim.tbl_extend("force", f.start, { pointer = hotty.POINTER_TOUCH }))
+		end
+		local t = drag_target(over)
+		if t == f.last_target and cell.c == f.last_cell.c and cell.r == f.last_cell.r then
+			return out
+		end
+		f.last_cell, f.last_target = cell, t
+		return out .. host:event(f.surface, "drag", doc.id(t), cell)
+	end
+	-- up
+	host.fingers[n] = nil
+	if f.moving then
+		local t = drag_target(over)
+		local cell = drag_cell(host, down, t, at)
+		cell.finger = n
+		local out = host:event(f.surface, "dragend", doc.id(t), cell)
+		if over and drag_source(over, true) == f.drag then
+			local owner = click_target(over)
+			if owner then
+				out = out .. activate(host, f.surface, owner, { area = area_of(host, f.surface, owner), pointer = hotty.POINTER_TOUCH })
+			end
+		end
+		return out
+	end
+	local owner = over and click_target(primary_target(host.docs[f.surface].tree, over))
+	if owner then
+		return activate(host, f.surface, owner, { area = area_of(host, f.surface, owner), mods = mods, pointer = hotty.POINTER_TOUCH })
+	end
+	return ""
+end
+
+-- A gesture, played as the test says (fakehost's Host:gesture). A 0.9
+-- session reads no gesture.
+function M.gesture(host, surface, phase, target, g)
+	local state = host.docs[surface]
+	if host.session == "0.9" or not state or state.detached or not host.placements[surface] then
+		return ""
+	end
+	local detail = {
+		c = g.c,
+		r = g.r,
+		x = g.x,
+		y = g.y,
+		fingers = g.fingers or 2,
+		scale = g.scale and mp.float(g.scale),
+		angle = g.angle and mp.float(g.angle),
+	}
+	if phase == "start" then
+		local node = type(target) == "table" and target or doc.find(state.tree, target)
+		local owner = opted(node, "gesture")
+		if not owner or not doc.id(owner) then
+			return ""
+		end
+		local kind = g.pointer or hotty.POINTER_TOUCH
+		local out = host:pointer_kind(kind)
+		-- It takes over: each finger's drag on the surface ends first.
+		for n, f in pairs(host.fingers) do
+			if f.surface == surface and f.moving then
+				local last = f.last_cell
+				out = out
+					.. host:event(surface, "dragend", nil, { c = last.c, r = last.r, x = last.x, y = last.y, finger = n, cut = true })
+				f.moving, f.drag = false, nil
+			end
+		end
+		detail.scale, detail.angle = nil, nil
+		detail.mods = (g.mods or 0) ~= 0 and g.mods or nil
+		detail.pointer = kind
+		local id = doc.id(owner)
+		host.gestures[surface] = { target = id, last = vim.tbl_extend("force", detail, { mods = nil, pointer = nil }) }
+		return out .. host:event(surface, "gesturestart", id, detail)
+	end
+	local current = host.gestures[surface]
+	if not current then
+		return ""
+	end
+	detail.scale = detail.scale or mp.float(1)
+	detail.angle = detail.angle or mp.float(0)
+	current.last = detail
+	if phase == "end" then
+		host.gestures[surface] = nil
+		return host:event(surface, "gestureend", current.target, detail)
+	end
+	return host:event(surface, "gesture", current.target, detail)
+end
+
 -- All buttons in a chord stay with the first route until the last up.
 -- Only the first press can create a surface gesture.
 function M.pointer(host, surface, phase, target, button, at)
 	local state = host.docs[surface]
 	local node = state and (type(target) == "table" and target or doc.find(state.tree, target))
+	if phase == "wheel" then
+		local first = host:pointer_kind(at.pointer or hotty.POINTER_MOUSE)
+		local out = wheel(host, surface, state, node, at)
+		return first .. (out or ""), out ~= nil
+	end
 	if phase == "down" then
+		local first = host:pointer_kind(at.pointer or hotty.POINTER_MOUSE)
 		if host.held_buttons then
 			host.held_buttons[button] = true
-			return ""
+			return first
 		end
 		host.held_buttons = { [button] = true }
-		return begin_pointer(host, surface, state, node, button, at)
+		return first .. begin_pointer(host, surface, state, node, button, at)
 	end
 	local down = host.pointer_button
 	if down and (surface ~= down.surface or at.outside) then
