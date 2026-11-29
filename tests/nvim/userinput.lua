@@ -807,7 +807,7 @@ function M.touch(host, surface, phase, target, label, at)
 	local node = state and (type(target) == "table" and target or doc.find(state.tree, target))
 	local mods = (at.mods or 0) ~= 0 and at.mods or nil
 	if phase == "down" then
-		local first = host:pointer_kind(hotty.POINTER_TOUCH)
+		local first = host:pointer_kind(hotty.POINTER_TOUCH, surface)
 		local placement = host.placements[surface]
 		if not state or state.detached or not placement or at.outside then
 			return first
@@ -927,7 +927,7 @@ function M.gesture(host, surface, phase, target, g)
 			return ""
 		end
 		local kind = g.pointer or hotty.POINTER_TOUCH
-		local out = host:pointer_kind(kind)
+		local out = host:pointer_kind(kind, surface)
 		-- It takes over: each finger's drag on the surface ends first.
 		for n, f in pairs(host.fingers) do
 			if f.surface == surface and f.moving then
@@ -969,12 +969,12 @@ function M.pointer(host, surface, phase, target, button, at)
 	local state = host.docs[surface]
 	local node = state and (type(target) == "table" and target or doc.find(state.tree, target))
 	if phase == "wheel" then
-		local first = host:pointer_kind(at.pointer or hotty.POINTER_MOUSE)
+		local first = host:pointer_kind(at.pointer or hotty.POINTER_MOUSE, surface)
 		local out = wheel(host, surface, state, node, at)
 		return first .. (out or ""), out ~= nil
 	end
 	if phase == "down" then
-		local first = host:pointer_kind(at.pointer or hotty.POINTER_MOUSE)
+		local first = host:pointer_kind(at.pointer or hotty.POINTER_MOUSE, surface)
 		if host.held_buttons then
 			host.held_buttons[button] = true
 			return first

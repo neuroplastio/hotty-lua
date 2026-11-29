@@ -725,6 +725,37 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 	end
 end)
 
+test("a new query starts the pointer kind again; a detached surface hears no pointer event (SPEC §9)", function()
+	local hotty = require("hotty")
+	local host = fakehost.new()
+	host:feed(hotty.query())
+	host:feed(hotty.doc("card", "<button id=ok data-on=click>ok</button>"))
+	host:feed(hotty.place("card", { cols = 12, rows = 3, press = true }))
+	local at = { c = 1, r = 0 }
+	local function pointer_events(out)
+		local _, events = host_messages(out)
+		local n = 0
+		for _, e in ipairs(events) do
+			n = n + (e.e == "pointer" and 1 or 0)
+		end
+		return n
+	end
+	eq(pointer_events(host:pointer("card", "down", "ok", nil, at)), 1, "the first input")
+	host:pointer("card", "up", "ok", nil, at)
+	eq(pointer_events(host:pointer("card", "down", "ok", nil, at)), 0, "the same kind again")
+	host:pointer("card", "up", "ok", nil, at)
+	host:feed(hotty.query())
+	eq(pointer_events(host:pointer("card", "down", "ok", nil, at)), 1, "a new query: the kind once more")
+	host:pointer("card", "up", "ok", nil, at)
+	host:feed(hotty.doc("card", "<button id=ok data-on=click>ok</button>", { detached = true }))
+	host:feed(hotty.query())
+	eq(pointer_events(host:pointer("card", "down", "ok", nil, at)), 0, "a detached surface: none")
+	host:pointer("card", "up", "ok", nil, at)
+	host:feed(hotty.doc("card", "<button id=ok data-on=click>ok</button>"))
+	host:feed(hotty.place("card", { cols = 12, rows = 3, press = true }))
+	eq(pointer_events(host:pointer("card", "down", "ok", nil, at)), 1, "heard nothing of it, so it comes now")
+end)
+
 test("primary drag starts before focus changes and clicks its named source on release", function()
 	local hotty = require("hotty")
 	local host = fakehost.new()

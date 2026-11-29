@@ -159,6 +159,7 @@ function Host:query_reply(c)
 	ctl[#ctl + 1] = { "re", "q" }
 	if version then
 		self.session = version
+		self.heard = nil -- each query starts the pointer kind again (SPEC §9)
 		return reply(ctl, self.caps or caps_in(version))
 	end
 	return reply(ctl, mp.pack({ code = "EVERSION", detail = table.concat(self.versions, ",") }))
@@ -565,9 +566,11 @@ end
 
 --- The pointer event, when the program asked for it with a query answered
 --- in 0.10, and kind is another than the one it last heard of (SPEC §9):
---- what comes first, before everything the input makes.
-function Host:pointer_kind(kind)
-	if self.session ~= "0.10" or self.heard == kind then
+--- what comes first, before everything the input makes. Input on a
+--- detached surface (or none) sends none, and leaves what it heard alone.
+function Host:pointer_kind(kind, surface)
+	local state = surface and self.docs[surface]
+	if self.session ~= "0.10" or self.heard == kind or (surface and (not state or state.detached)) then
 		return ""
 	end
 	self.heard = kind
