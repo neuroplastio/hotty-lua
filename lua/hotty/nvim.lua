@@ -79,7 +79,8 @@ end
 --- "detecting", then "native" (a host) or "text" (not one). Its pointer is
 --- the kind of pointer the user pointed with last, from the pointer events
 --- (SDK.md §4.8): hotty.POINTER_MOUSE until the first, and for a kind this
---- SDK does not know.
+--- SDK does not know. Its acks (hotty.acks) count the events it hands on,
+--- and stamp what it sends (SDK.md §4.9).
 function M.term()
 	if not term_singleton then
 		term_singleton = setmetatable({
@@ -87,6 +88,7 @@ function M.term()
 			caps = nil,
 			pointer = hotty.POINTER_MOUSE,
 			decoder = hotty.decoder(),
+			acks = hotty.acks(),
 			next_n = 2, -- 1 is the query's
 			requests = {}, -- n to {cb, timer}
 			fences = {}, -- in order: {cb, timer, replies}
@@ -159,14 +161,40 @@ function Term:withdraw()
 	end
 end
 
---- Writes commands to the terminal, in one write. Returns whether a
---- terminal took them.
+--- Writes commands to the terminal, in one write, stamped with the counts
+--- they answer (SDK.md §4.9). Returns whether a terminal took them.
 function Term:send(data)
 	if data == nil or data == "" or not M.has_tty() then
 		return false
 	end
-	api.nvim_ui_send(data)
+	api.nvim_ui_send(self.acks:stamp(data))
 	return true
+end
+
+--- Answers each paced surface, and the terminal's stream where it is paced,
+--- whose events were read since the last command that went there (SPEC
+--- §9.10): a=ready, which changes nothing. The terminal calls it once the
+--- events of a sequence are handled, and what the handlers sent to a
+--- surface answers it already; a plugin that sends commands of its own
+--- with Term:send needs no other call.
+function Term:ready()
+	local data = self.acks:ready()
+	if data ~= "" and M.has_tty() then
+		api.nvim_ui_send(data)
+	end
+end
+
+-- Calls Term:ready after what is scheduled now, a layout pass among it, so
+-- that a pass that sends to a surface answers it first.
+function Term:answer()
+	if self.answering then
+		return
+	end
+	self.answering = true
+	vim.schedule(function()
+		self.answering = false
+		self:ready()
+	end)
 end
 
 --- Calls fn(message) with every message the terminal sends that detection,
@@ -229,6 +257,7 @@ function Term:after_detector()
 	local det = self.detector
 	if det.decided and self.mode == hotty.DETECTING then
 		self.mode, self.caps = det.state, det.caps
+		self:answered()
 		local waiting = self.waiting
 		self.waiting = {}
 		for _, cb in ipairs(waiting) do
@@ -241,6 +270,7 @@ function Term:after_detector()
 		-- A late answer (SPEC §4): a host attached after all, as to a
 		-- multiplexer's pane. Every session hears it, and lays out again.
 		self.mode, self.caps = det.state, det.caps
+		self:answered()
 		for _, s in ipairs(self.sessions) do
 			s:decided(self.mode, self.caps)
 		end
@@ -251,6 +281,15 @@ function Term:after_detector()
 	else
 		self:arm()
 	end
+end
+
+-- An answer to the query: the session speaks its version, and the
+-- terminal's stream counts from here (SPEC §9.10).
+function Term:answered()
+	if self.caps then
+		self.acks.version = self.caps.v
+	end
+	self.acks:reset_stream()
 end
 
 -- The terminal may be another: detect again, and have every session send its
@@ -268,6 +307,7 @@ end
 function Term:lost()
 	cancel(self.timer)
 	self.timer, self.detector, self.mode, self.caps = nil, nil, nil, nil
+	self.acks = hotty.acks()
 	for _, s in ipairs(self.sessions) do
 		s:forget()
 	end
@@ -309,6 +349,11 @@ function Term:input(seq)
 		end
 	end
 	local claimed = false
+	local read = msg:event()
+	if read then
+		-- Read as it is handed on, before any handler runs (SDK.md §4.9).
+		self.acks:read(read)
+	end
 	local pev = msg.control.a == "ev" and msg.control.e == hotty.EVENT_POINTER and msg:event()
 	if pev and self.mode == hotty.NATIVE then
 		-- The user points with another kind (SPEC §9).
@@ -338,6 +383,9 @@ function Term:input(seq)
 		for _, f in ipairs(self.fences) do
 			table.insert(f.replies, r)
 		end
+	end
+	if read then
+		self:answer()
 	end
 end
 
@@ -528,6 +576,10 @@ end
 ---   reserve     with below: make room with virtual lines, so it covers no
 ---               text (true)
 ---   z, press, fit, hover   as in a placement (SPEC §5.2)
+---   pace        pace its frequent events by the plugin's answers (SPEC
+---               §9.10): the session answers each round once its events
+---               are handled, so a plugin that drags or scrolls a surface
+---               says it and does nothing more; a 0.10 host ignores it
 ---   keep        hide it rather than delete it when it is out of view
 ---   detached    send the document detached: the surface reports nothing
 ---   scroll      the axes along which the document scrolls in its cells, a
@@ -634,13 +686,16 @@ function Session:message(msg)
 	local r = msg:reply()
 	if r and not r.ok then
 		if r.code == hotty.ENOENT then
-			-- The host lost the document (a reset, the alternate screen).
+			-- The host lost the document (a reset, the alternate screen): the
+			-- one sent again creates the surface anew, its count from 0.
 			sf.sent, sf.placed = false, nil
 			sf.flags = nil
+			self.term.acks:reset(sf.id)
 			self:schedule()
 		elseif r.code == hotty.EQUOTA and r.re == "doc" then
 			sf.sent, sf.placed = false, nil
 			sf.flags = nil
+			self.term.acks:reset(sf.id)
 			self.limit = math.max(0, self:count_sent())
 		end
 		if self.on_error then
@@ -797,8 +852,15 @@ function Surface:want(covers)
 		press = spec.press and true or false,
 		fit = spec.fit and true or false,
 		hover = spec.hover and true or false,
+		pace = spec.pace and true or false,
 	}
-	local flags = table.concat({ spec.z or 0, spec.press and 1 or 0, spec.fit and 1 or 0, spec.hover and 1 or 0 }, ":")
+	local flags = table.concat({
+		spec.z or 0,
+		spec.press and 1 or 0,
+		spec.fit and 1 or 0,
+		spec.hover and 1 or 0,
+		spec.pace and 1 or 0,
+	}, ":")
 	if not rows then
 		-- Auto: placed whole, unclipped, until the host says how tall; placed
 		-- again where it is moved, should the host never say.
@@ -1051,13 +1113,13 @@ function Surface:unmark()
 	self.buf, self.mark, self.reserved = nil, nil, nil
 end
 
--- The flags (SPEC §5.2): press, fit and hover belong to the surface on the
+-- The flags (SPEC §5.2): press, fit, hover and pace belong to the surface on the
 -- host, which holds them until they are sent again, so a placement carries
 -- each only when it differs from what the host last had: true when it turns
 -- on, false when it turns off, nil when it is as it was. A surface the host
 -- lost, or deleted, starts again from none. Returns the placement to send,
 -- and notes what the host will have.
-local FLAGS = { "press", "fit", "hover" }
+local FLAGS = { "press", "fit", "hover", "pace" }
 
 function Surface:flagged(pl)
 	local have, out, now = self.flags or {}, {}, {}

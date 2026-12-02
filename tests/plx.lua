@@ -50,7 +50,7 @@ end
 -- plx's query, msgpack.
 local function caps(surfaces)
 	return mp.pack({
-		v = "0.10",
+		v = "0.11",
 		features = { "hover" },
 		cellcss = { w = mp.float(9), h = mp.float(18) },
 		scheme = "dark",
@@ -97,7 +97,7 @@ local function new_ctx(raw, cols, rows)
 		if not self.raw then
 			return nil
 		end
-		return { v = "0.10", host = "fake", scheme = "dark", dark = true, raw = self.raw }
+		return { v = "0.11", host = "fake", scheme = "dark", dark = true, raw = self.raw }
 	end
 	function ctx:hotty_send(s)
 		if not self.raw then
@@ -219,6 +219,7 @@ test("capabilities that do not decode, or name another version or none: text", f
 		mp.pack({ v = "0.1" }),
 		mp.pack({ v = "0.2" }),
 		mp.pack({ v = "0.5,0.6" }),
+		mp.pack({ v = "0.9" }),
 		mp.pack({ v = "99.0" }),
 	}) do
 		local s = setup({ raw = raw })
@@ -228,7 +229,7 @@ test("capabilities that do not decode, or name another version or none: text", f
 end)
 
 test("a host of either version it speaks is a host, and caps.v says which", function()
-	for _, v in ipairs({ "0.9", "0.10" }) do
+	for _, v in ipairs({ "0.10", "0.11" }) do
 		local s = setup({ raw = mp.pack({ v = v, cellcss = { w = mp.float(9), h = mp.float(18) } }) })
 		eq(s.mode, hotty.NATIVE, v)
 		eq(s.caps.v, v)
@@ -539,6 +540,58 @@ test("p, f and v belong to the surface: sent when they change, not with every pl
 	eq(cmds[2].control.p, "1")
 	eq(cmds[2].control.f, "1")
 end)
+
+test(
+	"pace: a placement carries it, every command its surface's count, and a round no handler answered gets a=ready (SDK.md §4.9)",
+	function()
+		local reply = false
+		local s, ctx = setup({
+			on_event = function(ev, sf)
+				if reply then
+					sf:set_text("n", ev.kind)
+				end
+			end,
+		})
+		local sf = s:surface("card", card({ pace = true }))
+		local cmds = sent(ctx)
+		eq(actions(cmds), "doc card, place card")
+		eq(cmds[1].control.ack, "0", "the doc's count")
+		eq(cmds[2].control.pace, "1")
+		eq(cmds[2].control.ack, "0")
+		s:hotty(ctx, event("card", "dragstart", "cv", mp.pack({ c = 1, r = 0 })))
+		s:hotty(ctx, event("card", "drag", "cv", mp.pack({ c = 2, r = 0 })))
+		cmds = sent(ctx)
+		eq(actions(cmds), "ready card, ready card", "each round answered")
+		eq(cmds[1].control.ack, "1")
+		eq(cmds[2].control.ack, "2")
+		reply = true
+		s:hotty(ctx, event("card", "drag", "cv", mp.pack({ c = 3, r = 0 })))
+		cmds = sent(ctx)
+		eq(actions(cmds), "delta card", "the handler's delta answers")
+		eq(cmds[1].control.ack, "3")
+		sf:set({ pace = false })
+		cmds = sent(ctx)
+		eq(cmds[1].control.pace, "0")
+		reply = false
+		s:hotty(ctx, event("card", "drag", "cv", mp.pack({ c = 4, r = 0 })))
+		eq(#sent(ctx), 0, "not paced: no answer")
+		-- A document the host lost starts its count again.
+		sf:set({ pace = true })
+		sent(ctx)
+		s:hotty(ctx, err("delta", "card", "ENOENT"))
+		cmds = sent(ctx)
+		eq(actions(cmds), "doc card, place card")
+		eq(cmds[1].control.ack, "0")
+		eq(cmds[2].control.pace, "1")
+		-- A 0.10 host: nothing stamped, no answers.
+		s:hotty_caps(ctx, mp.pack({ v = "0.10", cellcss = { w = mp.float(9), h = mp.float(18) } }))
+		cmds = sent(ctx)
+		eq(actions(cmds), "doc card, place card")
+		eq(cmds[1].control.ack, nil)
+		s:hotty(ctx, event("card", "drag", "cv", mp.pack({ c = 2, r = 0 })))
+		eq(#sent(ctx), 0)
+	end
+)
 
 test("a caps event folds into the host's capabilities, and the limit follows", function()
 	local got = {}

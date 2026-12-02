@@ -78,7 +78,16 @@ local fixtures = {
 	["a click carries the modifier keys"] = click,
 	["the pointer event, asked for by the query"] = { { "b", 0, 0, 10, 1 } },
 	["a wheel over an element with wheel"] = { { "cv", 0, 0, 10, 2 }, { "n", 0, 2, 10, 1 } },
-	["in a 0.9 session the events are 0.9's"] = { { "b", 0, 0, 10, 1 }, { "cv", 0, 1, 10, 1 } },
+	["in a 0.10 session nothing is paced"] = { { "a", 0, 0, 3, 1 }, { "b", 3, 0, 3, 1 }, { "mv", 10, 1, 5, 1 } },
+	["on a surface placed with pace=1"] = pair,
+	["a held drag merges only"] = pair,
+	["any command to a paced surface"] = { { "a", 0, 0, 3, 1 }, { "b", 3, 0, 3, 1 }, { "p", 12, 1, 3, 1 } },
+	["an ack past the events sent"] = pair,
+	["an ack, or an a=ready, to a surface that is not paced"] = pair,
+	["a surface's count runs from the a=doc"] = pair,
+	["an ack that is not a whole number"] = { { "p", 0, 0, 10, 1 } },
+	["pace=0 sends what is held"] = pair,
+	["what is held goes first"] = { { "a", 0, 0, 3, 1 } },
 }
 
 local M = {}

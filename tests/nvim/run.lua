@@ -192,7 +192,7 @@ test("a host: detected native, with its capabilities", function(spawn)
 		return t.lua("return T.mode") == "native"
 	end, "native")
 	eq(t.lua("return T.host"), "fake")
-	eq(t.lua("return T.term.caps.v"), "0.10")
+	eq(t.lua("return T.term.caps.v"), "0.11")
 	eq(t.host.queries, 1)
 	eq(t.host.problems, {})
 	return t
@@ -232,7 +232,7 @@ test(
 		wait(function()
 			return t.host.placements["t-card"] ~= nil
 		end, "the card's placement")
-		eq(t.lua("return T.term.caps.v"), "0.10")
+		eq(t.lua("return T.term.caps.v"), "0.11")
 		eq(t.host.queries, 1)
 		eq(t.host.problems, {})
 		return t
@@ -471,7 +471,7 @@ local function check_inspect(host, step, what)
 end
 
 local pointerfixtures = require("pointerfixtures")
-local HOST_REQUIRES = { ["speaks-0.9"] = true, ["menu-key"] = true }
+local HOST_REQUIRES = { ["speaks-0.10"] = true, ["menu-key"] = true }
 
 test("the fake host runs protocol vectors with explicit pointer fixtures", function()
 	local hotty = require("hotty")
@@ -569,7 +569,7 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 		<a id=link href="next" data-on="aux">Next</a>
 	]]
 	local secondary, middle = hotty.BUTTON_SECONDARY, hotty.BUTTON_MIDDLE
-	for _, version in ipairs({ "0.9", "0.10" }) do
+	for _, version in ipairs({ "0.10", "0.11" }) do
 		local host = fakehost.new({ version = version })
 		host:feed(hotty.query())
 		host:feed(hotty.doc("card", html))
@@ -579,12 +579,11 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 			local _, events = host_messages(host:pointer("card", phase, target, button, at or ctx))
 			return events
 		end
-		-- A 0.9 session hears no kind (HOST.md §5).
-		local kind = version == "0.10" and "mouse" or nil
+		local kind = "mouse"
 		eq(
 			pointer("down", "menu", secondary, { c = 2, r = 0, area = area, mods = hotty.MOD_SHIFT }),
-			kind and { { e = "pointer", detail = { pointer = "mouse" } } } or {},
-			"the pointer event comes first, in 0.10 only"
+			{ { e = "pointer", detail = { pointer = "mouse" } } },
+			"the pointer event comes first"
 		)
 		eq(pointer("up", "menu", secondary), {})
 		eq(host.focused.attrs.id, "menu")
@@ -626,8 +625,7 @@ end)
 
 test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (SDK.md §4.4)", function()
 	local hotty = require("hotty")
-	for _, version in ipairs({ "0.10", "0.9" }) do
-		local newer = version == "0.10"
+	for _, version in ipairs({ "0.11", "0.10" }) do
 		local host = fakehost.new({ version = version })
 		host:feed(hotty.query())
 		host:feed(hotty.doc(
@@ -646,10 +644,10 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 		local function touch(phase, target, finger, c, r)
 			return events(host:finger("board", phase, target, finger, { c = c, r = r }))
 		end
-		local f = newer and 0 or nil
+		local f = 0
 		eq(
 			touch("down", "fa", "left", 1, 0),
-			newer and { { e = "pointer", detail = { pointer = "touch" } } } or {},
+			{ { e = "pointer", detail = { pointer = "touch" } } },
 			version .. ": a touch's kind first"
 		)
 		eq(touch("move", "fb", "left", 5, 0), {
@@ -657,7 +655,7 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 				e = "dragstart",
 				s = "board",
 				t = "fa",
-				detail = { c = 1, r = 0, finger = f, pointer = newer and "touch" or nil },
+				detail = { c = 1, r = 0, finger = f, pointer = "touch" },
 			},
 			{ e = "drag", s = "board", t = "fb", detail = { c = 5, r = 0, finger = f } },
 		})
@@ -667,51 +665,47 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 				e = "dragstart",
 				s = "board",
 				t = "fb",
-				detail = { c = 8, r = 0, finger = newer and 1 or nil, pointer = newer and "touch" or nil },
+				detail = { c = 8, r = 0, finger = 1, pointer = "touch" },
 			},
-			{ e = "drag", s = "board", t = "fa", detail = { c = 2, r = 1, finger = newer and 1 or nil } },
+			{ e = "drag", s = "board", t = "fa", detail = { c = 2, r = 1, finger = 1 } },
 		})
 		eq(touch("up", "fa", "right", 2, 1), {
-			{ e = "dragend", s = "board", t = "fa", detail = { c = 2, r = 1, finger = newer and 1 or nil } },
+			{ e = "dragend", s = "board", t = "fa", detail = { c = 2, r = 1, finger = 1 } },
 		})
 		eq(touch("down", "ok", "tap", 12, 0), {}, "the free number")
 		eq(touch("up", "ok", "tap", 12, 0), {
-			{ e = "click", s = "board", t = "ok", detail = newer and { pointer = "touch" } or nil },
+			{ e = "click", s = "board", t = "ok", detail = { pointer = "touch" } },
 		})
 		local gesture = events(host:gesture("board", "start", "fa", { c = 3, r = 0, fingers = 2 }))
-		if newer then
-			eq(gesture, {
-				{ e = "dragend", s = "board", detail = { c = 5, r = 0, finger = 0, cut = true } },
-				{
-					e = "gesturestart",
-					s = "board",
-					t = "map",
-					detail = { c = 3, r = 0, fingers = 2, pointer = "touch" },
-				},
-			}, "it takes over the drag")
-			eq(events(host:gesture("board", "change", nil, { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 })), {
-				{
-					e = "gesture",
-					s = "board",
-					t = "map",
-					detail = { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 },
-				},
-			})
-			eq(events(host:gesture("board", "end", nil, { c = 4, r = 0, fingers = 2, scale = 2 })), {
-				{
-					e = "gestureend",
-					s = "board",
-					t = "map",
-					detail = { c = 4, r = 0, fingers = 2, scale = 2, angle = 0 },
-				},
-			})
-		else
-			eq(gesture, {}, "0.9 reads no gesture")
-		end
+		eq(gesture, {
+			{ e = "dragend", s = "board", detail = { c = 5, r = 0, finger = 0, cut = true } },
+			{
+				e = "gesturestart",
+				s = "board",
+				t = "map",
+				detail = { c = 3, r = 0, fingers = 2, pointer = "touch" },
+			},
+		}, "it takes over the drag")
+		eq(events(host:gesture("board", "change", nil, { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 })), {
+			{
+				e = "gesture",
+				s = "board",
+				t = "map",
+				detail = { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 },
+			},
+		})
+		eq(events(host:gesture("board", "end", nil, { c = 4, r = 0, fingers = 2, scale = 2 })), {
+			{
+				e = "gestureend",
+				s = "board",
+				t = "map",
+				detail = { c = 4, r = 0, fingers = 2, scale = 2, angle = 0 },
+			},
+		})
 		local out, used =
 			host:pointer("board", "wheel", "fb", nil, { c = 6, r = 1, by = { 0, -1 }, mods = hotty.MOD_CTRL })
-		eq(used, newer, "the wheel is the element's in 0.10 only")
-		eq(events(out), newer and {
+		eq(used, true, "the wheel is the element's")
+		eq(events(out), {
 			{ e = "pointer", detail = { pointer = "mouse" } },
 			{
 				e = "wheel",
@@ -719,9 +713,9 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 				t = "map",
 				detail = { dx = 0, dy = -18, c = 6, r = 1, mods = 4, pointer = "mouse", precise = true },
 			},
-		} or {})
+		})
 		out = host:pointer("board", "down", "ok", nil, { c = 12, r = 0, pointer = "pen" })
-		eq(events(out)[1], newer and { e = "pointer", detail = { pointer = "pen" } } or nil, "a pen now")
+		eq(events(out)[1], { e = "pointer", detail = { pointer = "pen" } }, "a pen now")
 	end
 end)
 
@@ -976,15 +970,15 @@ test("the host answers in the highest version a query shares, EVERSION when none
 		return r.code .. " " .. r.detail
 	end
 	local host = fakehost.new()
-	eq(answer(host, "0.9,0.10"), "0.10")
-	eq(host.session, "0.10")
-	eq(answer(host, "0.10,0.9"), "0.10", "compared as numbers, in any order")
-	eq(answer(host, "0.9"), "0.9")
-	eq(host.session, "0.9", "the negotiated 0.9 session")
+	eq(answer(host, "0.10,0.11"), "0.11")
+	eq(host.session, "0.11")
+	eq(answer(host, "0.11,0.10"), "0.11", "compared as numbers, in any order")
 	eq(answer(host, "0.10"), "0.10")
-	eq(answer(host, "0.8"), "EVERSION 0.10,0.9")
-	eq(answer(fakehost.new({ version = "0.10" }), "0.9"), "EVERSION 0.10")
-	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.9,0.10\27\\\27[c")
+	eq(host.session, "0.10", "the negotiated 0.10 session")
+	eq(answer(host, "0.11"), "0.11")
+	eq(answer(host, "0.9"), "EVERSION 0.11,0.10")
+	eq(answer(fakehost.new({ version = "0.11" }), "0.10"), "EVERSION 0.11")
+	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.10,0.11\27\\\27[c")
 end)
 
 test("a full reset ends the fake host session, including a split ESC c", function()
@@ -994,7 +988,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		host:feed(hotty.query())
 		host:feed(hotty.doc("old", "<p>old</p>", { q = 2 }))
 		host:feed(hotty.place("old", { cols = 10, rows = 1 }, { q = 2 }))
-		eq(host.session, "0.10")
+		eq(host.session, "0.11")
 		if split then
 			host:feed("\27")
 			host:feed("c")
@@ -1006,7 +1000,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		eq(host.placements, {})
 		eq(host.flags, {})
 		host:feed(hotty.query())
-		eq(host.session, "0.10")
+		eq(host.session, "0.11")
 	end
 end)
 
@@ -1086,6 +1080,53 @@ test("a click reaches the surface's handler, whose delta reaches the host", func
 	eq(t.lua("return T.events"), { { kind = "click", target = "go", name = "card" } })
 	return t
 end)
+
+test(
+	"pace: the placement says it, commands carry the card's count, and a round no handler answered gets a=ready (SDK.md §4.9)",
+	function(spawn)
+		local t = spawn()
+		card(t)
+		t.lua("T.card:set({ pace = true })")
+		wait(function()
+			local p = t.host.placements["t-card"]
+			return p and p.pace
+		end, "a paced placement")
+		local place = t.host:commands("place", "t-card")
+		eq(place[#place].control.pace, "1")
+		eq(place[#place].control.ack, "0", "nothing read yet")
+		local function acks()
+			local out = {}
+			for _, e in ipairs(t.host:commands("ready", "t-card")) do
+				out[#out + 1] = e.control.ack
+			end
+			return out
+		end
+		t.send(t.host:event("t-card", "dragstart", "go", { c = 1, r = 0 }))
+		wait(function()
+			return #acks() == 1
+		end, "the dragstart's answer")
+		-- Two drags at once: the first goes, and the second is held until the
+		-- first is answered, and then answered too.
+		t.send(
+			t.host:event("t-card", "drag", nil, { c = 2, r = 0 })
+				.. t.host:event("t-card", "drag", nil, { c = 3, r = 0 })
+		)
+		wait(function()
+			return #acks() == 3
+		end, "every round answered")
+		eq(acks(), { "1", "2", "3" })
+		eq(#t.host.holding, 0, "nothing held")
+		t.send(t.host:event("t-card", "click", "go"))
+		wait(function()
+			return #t.host:commands("delta", "t-card") == 1
+		end, "the click's delta")
+		t.settle()
+		eq(t.host:commands("delta", "t-card")[1].control.ack, "4", "the handler's delta answers")
+		eq(#acks(), 3, "and no a=ready after it")
+		eq(t.host.problems, {})
+		return t
+	end
+)
 
 test("a press with a button and a cell, as an 0.8 host sent them, reaches the handler", function(spawn)
 	local t = spawn()

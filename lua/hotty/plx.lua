@@ -59,6 +59,7 @@ function M.session(tool, opts)
 		on_pointer = opts.on_pointer,
 		max_surfaces = opts.max_surfaces or M.MAX_SURFACES,
 		decoder = hotty.decoder(),
+		acks = hotty.acks(),
 		surfaces = {}, -- by full name
 		order = {}, -- full names, in the order they were made
 		requests = {}, -- by n
@@ -133,6 +134,8 @@ function Session:host(raw)
 	end
 	self:forget()
 	self.mode, self.caps = caps and hotty.NATIVE or hotty.TEXT, caps
+	-- A new host has none of the surfaces, and counts from 0 (SPEC §9.10).
+	self.acks = hotty.acks({ version = caps and caps.v })
 	self.pointer = hotty.POINTER_MOUSE
 	self.limit = self.max_surfaces
 	if caps and caps.limits.surfaces then
@@ -160,12 +163,21 @@ function Session:resize(ctx)
 end
 
 --- on_hotty: one hotty message plx routed to the instance, as the host wrote
---- it. Returns whether it was this session's.
+--- it. Returns whether it was this session's. An event is counted as it is
+--- handed on, before any handler runs, and once they have run, each paced
+--- surface they sent nothing to is answered (SDK.md §4.9).
 function Session:hotty(ctx, seq)
 	self:attach(ctx)
 	local result, msg = self.decoder:feed(seq)
 	if result ~= hotty.COMPLETE then
 		return false
+	end
+	local ev = msg:event()
+	if ev then
+		self.acks:read(ev)
+		local mine = self:message(msg)
+		self:ready()
+		return mine
 	end
 	local r = msg:reply()
 	local req = r and r.n and self.requests[r.n]
@@ -186,13 +198,25 @@ function Session:native()
 	return self.mode == hotty.NATIVE
 end
 
---- Writes commands toward the host. false when there is none.
+--- Writes commands toward the host, stamped with the counts they answer
+--- (SDK.md §4.9). false when there is none.
 function Session:send(cmd)
 	local ctx = self.ctx
 	if self.closed or self.mode ~= hotty.NATIVE or not ctx then
 		return false
 	end
-	return ctx:hotty_send(cmd) ~= false
+	return ctx:hotty_send(self.acks:stamp(cmd)) ~= false
+end
+
+--- Answers each paced surface, and the stream where it is paced, whose
+--- events were read since the last command that went there (SPEC §9.10):
+--- a=ready, which changes nothing. on_hotty calls it after each event's
+--- handlers.
+function Session:ready()
+	local data = self.acks:ready()
+	if data ~= "" then
+		self:send(data)
+	end
 end
 
 --- Sends one command numbered with n and calls cb(reply) when its reply
@@ -302,13 +326,16 @@ function Session:message(msg)
 	if r and not r.ok then
 		if r.code == hotty.ENOENT then
 			-- The host lost the document: plx's relay says so in answer to its
-			-- own placement of the surface (re=place).
+			-- own placement of the surface (re=place). The one sent again
+			-- creates the surface anew, its count from 0.
 			sf.sent, sf.placed = false, nil
 			sf.flags = nil
+			self.acks:reset(sf.id)
 			self:schedule()
 		elseif r.code == hotty.EQUOTA and r.re == "doc" then
 			sf.sent, sf.placed = false, nil
 			sf.flags = nil
+			self.acks:reset(sf.id)
 			self.limit = math.max(0, self:count_sent())
 		end
 		if self.on_error then
@@ -381,6 +408,10 @@ end
 ---               the first placement
 ---   shown       false keeps it out of view (true)
 ---   z, press, fit, hover   as in a placement (SPEC §5.2)
+---   pace        pace its frequent events by the script's answers (SPEC
+---               §9.10): the session answers each event once its handlers
+---               ran, so a script that drags or scrolls a surface says it
+---               and does nothing more; a 0.10 host ignores it
 ---   keep        hide it rather than delete it when it is out of view
 ---   detached    send the document detached: the surface reports nothing
 ---   scroll      the axes along which the document scrolls in its cells, a
@@ -427,8 +458,15 @@ function Surface:want(area)
 		press = spec.press and true or false,
 		fit = spec.fit and true or false,
 		hover = spec.hover and true or false,
+		pace = spec.pace and true or false,
 	}
-	local flags = table.concat({ spec.z or 0, spec.press and 1 or 0, spec.fit and 1 or 0, spec.hover and 1 or 0 }, ":")
+	local flags = table.concat({
+		spec.z or 0,
+		spec.press and 1 or 0,
+		spec.fit and 1 or 0,
+		spec.hover and 1 or 0,
+		spec.pace and 1 or 0,
+	}, ":")
 	if not rows then
 		-- Auto: placed whole, unclipped, until the host says how tall; placed
 		-- again where it is moved, should the host never say.
@@ -608,13 +646,13 @@ function Surface:set(spec)
 	return self
 end
 
--- The flags (SPEC §5.2): press, fit and hover belong to the surface on the
+-- The flags (SPEC §5.2): press, fit, hover and pace belong to the surface on the
 -- host, which holds them until they are sent again, so a placement carries
 -- each only when it differs from what the host last had: true when it turns
 -- on, false when it turns off, nil when it is as it was. A surface the host
 -- lost, or deleted, starts again from none. Returns the placement to send,
 -- and notes what the host will have.
-local FLAGS = { "press", "fit", "hover" }
+local FLAGS = { "press", "fit", "hover", "pace" }
 
 function Surface:flagged(pl)
 	local have, out, now = self.flags or {}, {}, {}

@@ -7,12 +7,15 @@
 --     ESC 7 / ESC 8, so it knows where each placement lands, and an erase in
 --     display (ED 2 or 3) drops every placement, as hottyterm does;
 --   - the host (when native): the query, answered in the highest version it
---     shares with the query (versions, "0.10" and "0.9"; version names one) or
+--     shares with the query (versions, "0.11" and "0.10"; version names one) or
 --     with EVERSION, and every command, kept as
 --     surfaces and placements, with replies as SPEC §3.6 has them. It lays
---     nothing out: r=auto gets auto_rows. A 0.9 session hears 0.9's events
---     (HOST.md §5): no pointer event, no pointer, finger or cut in a detail,
---     and no gesture or wheel read from data-on;
+--     nothing out: r=auto gets auto_rows. Until a query answers, it speaks
+--     the newest of its versions. A surface placed with pace=1 is paced as
+--     SPEC §9.10 has it, with a window of one round: a round is the events
+--     one input or one command makes. A 0.10 session paces nothing: pace and
+--     ack are ignored, and a=ready is EINVAL (HOST.md §5). It reads no move
+--     and no path from data-on, and puts no steps on clicks, in either;
 --   - not a host, a multiplexer's pane with no terminal attached: it holds a
 --     query that asks for a late answer (SPEC §4), until another query takes
 --     its place, and become_host answers it as the host does.
@@ -51,7 +54,7 @@ function M.new(opts)
 		native = opts.native ~= false,
 		lenient = opts.lenient == true,
 		-- the versions it speaks, highest first; the session's is the one it answered
-		versions = opts.version and { opts.version } or opts.versions or { "0.10", "0.9" },
+		versions = opts.version and { opts.version } or opts.versions or { "0.11", "0.10" },
 		session = nil,
 		caps = opts.caps,
 		platform = opts.platform,
@@ -76,11 +79,20 @@ function M.new(opts)
 		heard = nil, -- the kind of pointer the program last heard of (SPEC §9)
 		fingers = {}, -- finger number to its touch: { surface, node, drag, moving, ... }
 		gestures = {}, -- surface to the gesture on it: { target, fingers, ... }
+		pacing = {}, -- surface to { count, last, paced, rounds }: SPEC §9.10
+		holding = {}, -- the events held, in the order held: { surface, kind, target, detail }
+		batch = 0, -- which input or command the events now made belong to
 	}, Host)
 end
 
 local function reply(ctl, payload)
 	return hotty.encode(ctl, payload)
+end
+
+--- The version the host speaks now: the session's, or before any query
+--- answers, the newest of its versions.
+function Host:version()
+	return self.session or self.versions[1]
 end
 
 -- The quiet level of a command (SPEC §3.5): its q, else 0 with n and 1
@@ -253,7 +265,141 @@ local function touch_areas(message)
 	return body.areas
 end
 
+-- The kinds a paced surface holds while a round is out (SPEC §9.10).
+local HELD = {
+	drag = true,
+	move = true,
+	wheel = true,
+	gesture = true,
+	hover = true,
+	caret = true,
+	view = true,
+	fit = true,
+	input = true,
+}
+
+-- An event as the host writes it; detail is a table, written as msgpack.
+local function encode_event(surface, kind, target, detail)
+	local body = detail and mp.pack(detail) or nil
+	local ctl = { { "a", "ev" }, { "e", kind } }
+	if surface then
+		table.insert(ctl, 2, { "s", surface })
+	end
+	if target and target ~= "" then
+		ctl[#ctl + 1] = { "t", target } -- absent where no element is meant (SPEC §9)
+	end
+	return hotty.encode(ctl, body)
+end
+
+-- Sends one event now: counted for its surface, and on a paced surface in
+-- the round of this input or command.
+function Host:send_event(surface, kind, target, detail)
+	local p = surface and self.pacing[surface]
+	if p then
+		p.count = p.count + 1
+		if p.paced then
+			local last = p.rounds[#p.rounds]
+			if last and last.batch == self.batch then
+				last.last = p.count
+			else
+				p.rounds[#p.rounds + 1] = { last = p.count, batch = self.batch }
+			end
+		end
+	end
+	return encode_event(surface, kind, target, detail)
+end
+
+-- Sends what is held, for surface or with nil every surface, in the order
+-- held.
+function Host:release(surface)
+	local out, keep = {}, {}
+	for _, e in ipairs(self.holding) do
+		if surface == nil or e.surface == surface then
+			out[#out + 1] = e
+		else
+			keep[#keep + 1] = e
+		end
+	end
+	self.holding = keep
+	for i, e in ipairs(out) do
+		out[i] = self:send_event(e.surface, e.kind, e.target, e.detail)
+	end
+	return table.concat(out)
+end
+
+-- Holds an event of a held kind, merged into the newest one held for its
+-- surface and finger when that is of its kind, element and keys (SPEC
+-- §9.10): a drag, as the last, with the points of both.
+function Host:hold(surface, kind, target, detail)
+	local finger = detail and detail.finger
+	for i = #self.holding, 1, -1 do
+		local e = self.holding[i]
+		if e.surface == surface and (e.detail and e.detail.finger) == finger then
+			local d = e.detail or {}
+			local same = e.kind == kind
+				and (kind == "hover" or e.target == target)
+				and (d.mods or 0) == ((detail and detail.mods) or 0)
+				and (kind ~= "wheel" or d.precise == (detail and detail.precise))
+			if same then
+				local merged = vim.tbl_extend("force", {}, detail or {})
+				if kind == "wheel" then
+					merged.dx = (d.dx or 0) + (merged.dx or 0)
+					merged.dy = (d.dy or 0) + (merged.dy or 0)
+				elseif d.pts and merged.pts then
+					merged.pts = vim.list_extend(vim.list_extend({}, d.pts), merged.pts)
+				end
+				e.detail = merged
+				return
+			end
+			break
+		end
+	end
+	self.holding[#self.holding + 1] = { surface = surface, kind = kind, target = target, detail = detail }
+end
+
+-- A command's ack, for its surface: the rounds it covers are answered, and
+-- once none is out, what is held goes as one round (SPEC §9.10).
+function Host:acked(surface, n)
+	local p = self.pacing[surface]
+	if not p or n <= p.last then
+		return ""
+	end
+	p.last = math.min(n, p.count)
+	if not p.paced then
+		return ""
+	end
+	local out = {}
+	for _, r in ipairs(p.rounds) do
+		if r.last > p.last then
+			out[#out + 1] = r
+		end
+	end
+	p.rounds = out
+	if #out > 0 then
+		return ""
+	end
+	return self:release(surface)
+end
+
 function Host:command(m)
+	local c = m.control
+	if c.a == "q" or not self.native or self:version() == "0.10" or c.ack == nil then
+		return self:apply(m)
+	end
+	-- An ack that is no whole number is EINVAL, and the command is not applied.
+	local n = hotty.ack_of(c)
+	if not n then
+		self.log[#self.log + 1] = { a = c.a, s = c.s, control = c, payload = m.payload }
+		return self:answer(m, "EINVAL", nil, "ack")
+	end
+	local out = self:apply(m)
+	if c.s then
+		out = out .. self:acked(c.s, n)
+	end
+	return out
+end
+
+function Host:apply(m)
 	local c = m.control
 	local entry = { a = c.a, s = c.s, control = c, payload = m.payload }
 	if c.a == "q" then
@@ -291,6 +437,10 @@ function Host:command(m)
 			return self:answer(m, "EINVAL", nil, "document is not UTF-8")
 		end
 		local ended = self:cancel_pointer(s, c.d ~= "1")
+		if not self.docs[s] then
+			-- A surface's count runs from the a=doc that creates it.
+			self.pacing[s] = { count = 0, last = 0, paced = false, rounds = {} }
+		end
 		self.docs[s] = { html = m.payload, tree = document.parse(m.payload), detached = c.d == "1" }
 		self.flags[s] = self.flags[s] or {}
 		if c.d == "1" and self.keyboard == s then
@@ -326,11 +476,13 @@ function Host:command(m)
 			p.window = { x = x, y = y, w = w, h = h }
 		end
 		p.z, p.C = z, c.C == "1"
-		-- p, f and v are the surface's: 1 on, 0 off, held; any other value is
-		-- as if absent.
+		-- p, f, v and pace are the surface's: 1 on, 0 off, held; any other
+		-- value is as if absent. A 0.10 session has no pace.
 		local fl = self.flags[s]
-		for key, field in pairs({ p = "press", f = "fit", v = "hover" }) do
-			if c[key] == "1" then
+		for key, field in pairs({ p = "press", f = "fit", v = "hover", pace = "pace" }) do
+			if key == "pace" and self:version() == "0.10" then
+				fl[field] = nil
+			elseif c[key] == "1" then
 				fl[field] = true
 			elseif c[key] == "0" then
 				fl[field] = false
@@ -338,7 +490,16 @@ function Host:command(m)
 			p[field] = fl[field] == true
 		end
 		self.placements[s] = p
-		return self:answer(m, nil, { { "c", tostring(cols) }, { "r", tostring(rows) } })
+		local out = ""
+		local pacing = self.pacing[s]
+		if pacing and pacing.paced ~= p.pace then
+			pacing.paced, pacing.rounds = p.pace, {}
+			if not p.pace then
+				-- What is held goes at once, as a round that needs no answer.
+				out = self:release(s)
+			end
+		end
+		return out .. self:answer(m, nil, { { "c", tostring(cols) }, { "r", tostring(rows) } })
 	elseif c.a == "hit" then
 		if not self.docs[s] then
 			return self:answer(m, "ENOENT")
@@ -417,12 +578,19 @@ function Host:command(m)
 				self.keyboard, self.focused, self.prefix = nil, nil, nil
 			end
 			self:cancel_pointer(s, false)
-			self.docs[s], self.placements[s], self.flags[s] = nil, nil, nil
+			self.docs[s], self.placements[s], self.flags[s], self.pacing[s] = nil, nil, nil, nil
+			self:drop_held(s)
 		elseif c.id then
 			self.resources[c.id] = nil
 		else
 			self.keyboard, self.focused, self.prefix, self.pointer_button = nil, nil, nil, nil
-			self.docs, self.placements, self.flags = {}, {}, {}
+			self.docs, self.placements, self.flags, self.pacing, self.holding = {}, {}, {}, {}, {}
+		end
+		return self:answer(m)
+	elseif c.a == "ready" and self:version() ~= "0.10" then
+		-- It answers by its ack, and changes nothing (SPEC §9.10).
+		if s and not self.docs[s] then
+			return self:answer(m, "ENOENT")
 		end
 		return self:answer(m)
 	elseif c.a == "res" then
@@ -508,8 +676,20 @@ function Host:terminal(data)
 	return table.concat(out)
 end
 
+-- Forgets what is held for a surface that is gone.
+function Host:drop_held(surface)
+	local keep = {}
+	for _, e in ipairs(self.holding) do
+		if e.surface ~= surface then
+			keep[#keep + 1] = e
+		end
+	end
+	self.holding = keep
+end
+
 --- Takes what the Neovim wrote, and returns what the terminal answers.
 function Host:feed(data)
+	self.batch = self.batch + 1
 	local out = {}
 	for _, seg in ipairs(self.scanner:feed(data)) do
 		if seg.kind == "osc" then
@@ -526,33 +706,21 @@ function Host:feed(data)
 	return table.concat(out)
 end
 
--- The fields of a detail a 0.9 session has none of (HOST.md §5).
-local NEWER = { "pointer", "finger", "cut" }
-
---- An event, as the host sends it; detail is a table, written as msgpack.
---- In a 0.9 session, without what 0.10 added to it: a detail left with no
---- field goes out with no payload (SPEC §9).
+--- An event, as the host sends it; detail is a table, written as msgpack. On
+--- a paced surface with a round out, one of a held kind is held, and ""
+--- returned; anything else sends what is held first (SPEC §9.10).
 function Host:event(surface, kind, target, detail)
-	if detail and self.session == "0.9" then
-		local had = next(detail) ~= nil
-		detail = vim.tbl_extend("force", {}, detail)
-		for _, k in ipairs(NEWER) do
-			detail[k] = nil
-		end
-		if had and next(detail) == nil then
-			detail = nil
-		end
+	local p = surface and self.pacing[surface]
+	if p and p.paced and HELD[kind] and not (detail and detail.out) and #p.rounds > 0 then
+		self:hold(surface, kind, target, detail)
+		return ""
 	end
-	local body = detail and mp.pack(detail) or nil
-	local ctl = { { "a", "ev" }, { "s", surface }, { "e", kind } }
-	if target and target ~= "" then
-		ctl[#ctl + 1] = { "t", target } -- absent where no element is meant (SPEC §9)
-	end
-	return hotty.encode(ctl, body)
+	return self:release() .. self:send_event(surface, kind, target, detail)
 end
 
 --- Play a key by name. Returns whether the surface used it, and events.
 function Host:key(key)
+	self.batch = self.batch + 1
 	return input.key(self, key)
 end
 
@@ -561,20 +729,21 @@ end
 --- at.precise). at.pointer is the kind of pointer, "mouse" when absent.
 --- Returns the events, and for a wheel whether the surface took it.
 function Host:pointer(surface, phase, target, button, at)
+	self.batch = self.batch + 1
 	return input.pointer(self, surface, phase, target, button or hotty.BUTTON_PRIMARY, at or {})
 end
 
---- The pointer event, when the program asked for it with a query answered
---- in 0.10, and kind is another than the one it last heard of (SPEC §9):
---- what comes first, before everything the input makes. Input on a
+--- The pointer event, when the program asked for it with a query, and kind
+--- is another than the one it last heard of (SPEC §9): what comes first,
+--- before everything the input makes, after what is held. Input on a
 --- detached surface (or none) sends none, and leaves what it heard alone.
 function Host:pointer_kind(kind, surface)
 	local state = surface and self.docs[surface]
-	if self.session ~= "0.10" or self.heard == kind or (surface and (not state or state.detached)) then
+	if not self.session or self.heard == kind or (surface and (not state or state.detached)) then
 		return ""
 	end
 	self.heard = kind
-	return hotty.encode({ { "a", "ev" }, { "e", "pointer" } }, mp.pack({ pointer = kind }))
+	return self:release() .. self:send_event(nil, "pointer", nil, { pointer = kind })
 end
 
 --- Play a finger (SPEC §9.1): phase "down", "move" or "up"; finger, the
@@ -584,6 +753,7 @@ end
 --- moving is a tap: its press and its click. It lays nothing out, so it
 --- decides no pan: a finger anywhere else does nothing.
 function Host:finger(surface, phase, target, finger, at)
+	self.batch = self.batch + 1
 	return input.touch(self, surface, phase, target, finger or 0, at or {})
 end
 
@@ -592,6 +762,7 @@ end
 --- x, y, scale, angle, fingers, mods, pointer }. Its start cuts every
 --- finger's drag on the surface short.
 function Host:gesture(surface, phase, target, g)
+	self.batch = self.batch + 1
 	return input.gesture(self, surface, phase, target, g or {})
 end
 
@@ -616,6 +787,7 @@ function Host:forget()
 	self.session, self.held, self.held_query = nil, nil, nil
 	self.keyboard, self.focused, self.prefix, self.pointer_button, self.held_buttons = nil, nil, nil, nil, nil
 	self.heard, self.fingers, self.gestures = nil, {}, {}
+	self.pacing, self.holding = {}, {}
 end
 
 --- The commands logged, of action a (and surface s).

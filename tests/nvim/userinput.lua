@@ -762,10 +762,10 @@ end
 -- The wheel over an element with wheel in its data-on, and an id, is its
 -- own (SPEC §9.9): its CSS pixels, a cell's size for each cell of at.by, the
 -- pointer's cell and step. nil where the wheel is the terminal's: it lays
--- nothing out, so nothing scrolls. A 0.9 session reads no wheel.
+-- nothing out, so nothing scrolls.
 local function wheel(host, surface, state, node, at)
 	local placement = host.placements[surface]
-	if host.session == "0.9" or not state or state.detached or not placement or at.outside then
+	if not state or state.detached or not placement or at.outside then
 		return nil
 	end
 	local owner = opted(node, "wheel")
@@ -904,11 +904,10 @@ function M.touch(host, surface, phase, target, label, at)
 	return ""
 end
 
--- A gesture, played as the test says (fakehost's Host:gesture). A 0.9
--- session reads no gesture.
+-- A gesture, played as the test says (fakehost's Host:gesture).
 function M.gesture(host, surface, phase, target, g)
 	local state = host.docs[surface]
-	if host.session == "0.9" or not state or state.detached or not host.placements[surface] then
+	if not state or state.detached or not host.placements[surface] then
 		return ""
 	end
 	local detail = {
