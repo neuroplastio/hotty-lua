@@ -1655,26 +1655,28 @@ test("ready, pace and ack: ack goes out last; edit's pace only when true (SPEC �
 	)
 end)
 
-test("ack_of and with_ack: a whole number, set after every key but o and m (SDK.md §4.9)", function()
-	eq(hotty.ack_of({ { "a", "ready" }, { "ack", "12" } }), 12)
-	eq(hotty.ack_of(hotty.control({ { "ack", "0" } })), 0)
-	eq(hotty.ack_of({ ack = "007" }), 7)
-	for _, bad in ipairs({ "-1", "1.5", "", "x", "9007199254740992" }) do
-		eq(hotty.ack_of({ ack = bad }), nil, bad)
+test(
+	"ack_of and with_ack: a whole number in decimal, no leading zeros, set after every key but o and m (SDK.md §4.9)",
+	function()
+		eq(hotty.ack_of({ { "a", "ready" }, { "ack", "12" } }), 12)
+		eq(hotty.ack_of(hotty.control({ { "ack", "0" } })), 0)
+		for _, bad in ipairs({ "-1", "1.5", "", "x", "9007199254740992", "07", "00", "+1" }) do
+			eq(hotty.ack_of({ ack = bad }), nil, bad)
+		end
+		eq(hotty.ack_of({ ack = "9007199254740991" }), 9007199254740991)
+		local _, m = hotty.decoder():feed("\27]7279;a=ready:s=x:ack=4\27\\")
+		eq(hotty.ack_of(m), 4)
+		local list = hotty.with_ack({ { "a", "doc" }, { "ack", "1" }, { "s", "x" }, { "o", "z" }, { "m", "1" } }, 5)
+		local keys = {}
+		for i, p in ipairs(list) do
+			keys[i] = p[1] .. "=" .. p[2]
+		end
+		eq(table.concat(keys, ":"), "a=doc:s=x:ack=5:o=z:m=1")
+		local c = hotty.with_ack(hotty.control({ { "a", "ready" } }), 2)
+		eq(c:get("ack"), "2")
+		eq(c.keys[2], "ack")
 	end
-	eq(hotty.ack_of({ ack = "9007199254740991" }), 9007199254740991)
-	local _, m = hotty.decoder():feed("\27]7279;a=ready:s=x:ack=4\27\\")
-	eq(hotty.ack_of(m), 4)
-	local list = hotty.with_ack({ { "a", "doc" }, { "ack", "1" }, { "s", "x" }, { "o", "z" }, { "m", "1" } }, 5)
-	local keys = {}
-	for i, p in ipairs(list) do
-		keys[i] = p[1] .. "=" .. p[2]
-	end
-	eq(table.concat(keys, ":"), "a=doc:s=x:ack=5:o=z:m=1")
-	local c = hotty.with_ack(hotty.control({ { "a", "ready" } }), 2)
-	eq(c:get("ack"), "2")
-	eq(c.keys[2], "ack")
-end)
+)
 
 test(
 	"acks: stamp keeps what is no command, puts ack before o and m, and ready answers the paced (SDK.md §4.9)",

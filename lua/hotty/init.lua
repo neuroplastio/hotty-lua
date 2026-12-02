@@ -2547,12 +2547,13 @@ local function control_value(c, k)
 end
 
 --- A command's ack (SPEC §9.10): a whole number, or nil where it has none,
---- or one that is not a whole number from 0 to 2^53 - 1 in decimal. m is a
+--- or one that is not a whole number from 0 to 2^53 - 1 in decimal without
+--- leading zeros ("07" is none, "0" is 0). m is a
 --- message, a control (hotty.control), a map of values, or a list of {key,
 --- value}.
 function M.ack_of(m)
 	local v = control_value(m, "ack")
-	if type(v) ~= "string" or not find(v, "^%d+$") then
+	if type(v) ~= "string" or not (v == "0" or find(v, "^[1-9]%d*$")) then
 		return nil
 	end
 	local n = tonumber(v)
