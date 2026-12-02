@@ -1,5 +1,5 @@
 -- Runs the conformance vectors' SDK sections against hotty: wire, build,
--- encode, decode, scan, detect, keys, keymap and edit (conformance/README.md
+-- encode, decode, scan, detect, keys, keymap, edit and pace (conformance/README.md
 -- in neuroplastio/hotty). Characters are code points here, so the vectors
 -- that require graphemes are skipped.
 --
@@ -192,13 +192,14 @@ local function placement(p)
 		hover = flag(p.hover),
 		keep_cursor = p.keep_cursor,
 		backdrop = p.backdrop,
+		pace = flag(p.pace),
 	}
 end
 
 local function build(b)
 	local a = b.args or {}
 	local o = b.options or {}
-	local opts = { n = o.n, q = o.q, detached = o.detached, scroll = o.scroll }
+	local opts = { n = o.n, q = o.q, ack = o.ack, detached = o.detached, scroll = o.scroll, pace = o.pace }
 	local name = b.build
 	if name == "query" then
 		return hotty.query(a.n, { late = o.late })
@@ -246,6 +247,8 @@ local function build(b)
 		return hotty.hit(a.surface, a.c, a.r, opts)
 	elseif name == "edit" then
 		return hotty.edit(a.names, opts)
+	elseif name == "ready" then
+		return hotty.ready(a.surface, opts)
 	elseif name == "menu" then
 		return hotty.menu(not absent(a.menu) and a.menu or nil, opts)
 	elseif name == "menu_show" then
@@ -266,22 +269,37 @@ local function build(b)
 	error("no builder " .. tostring(name))
 end
 
-local function run_build(v)
-	local got = {}
+-- Output split into raw bytes and commands, decoded, as a Build vector's
+-- out has them, adjacent raw bytes merged; the keys of each command, in
+-- order, as the second value. nil and why when a command does not decode.
+local function commands_of(out)
+	local got, keys = {}, {}
 	local dec = hotty.decoder()
-	for _, s in ipairs(segments(build(v))) do
+	for _, s in ipairs(segments(out)) do
+		local last = got[#got]
 		if s.kind == "pass" then
-			got[#got + 1] = { raw = s.data }
+			if last and last.raw then
+				last.raw = last.raw .. s.data
+			else
+				got[#got + 1] = { raw = s.data }
+			end
 		else
 			local result, m = dec:feed(s.data)
-			if result ~= hotty.COMPLETE then
-				return false, "a command did not decode: " .. result
+			if result == hotty.COMPLETE then
+				got[#got + 1] = { cmd = { control = m.control, payload = m.payload } }
+				keys[#got] = m.keys
+			elseif result ~= hotty.PARTIAL then
+				return nil, "a command did not decode: " .. result
 			end
-			got[#got + 1] = { cmd = { control = m.control, payload = m.payload } }
 		end
 	end
+	return got, keys
+end
+
+-- A vector's out, as commands_of has output.
+local function want_of(out)
 	local want = {}
-	for i, seg in ipairs(v.out) do
+	for i, seg in ipairs(out) do
 		if seg.cmd then
 			local payload = absent(seg.cmd.payload) and "" or seg.cmd.payload
 			if not absent(seg.cmd.payload_b64) then
@@ -292,7 +310,15 @@ local function run_build(v)
 			want[i] = { raw = seg.raw }
 		end
 	end
-	if not equal(got, want) then
+	return want
+end
+
+local function run_build(v)
+	local got, why = commands_of(build(v))
+	if not got then
+		return false, why
+	end
+	if not equal(got, want_of(v.out)) then
 		return false, "got " .. show(got)
 	end
 	return true
@@ -364,6 +390,20 @@ local function reply_view(r)
 	}
 end
 
+local function drag_view(d)
+	if not d then
+		return nil
+	end
+	local points
+	if d.points then
+		points = {}
+		for i, p in ipairs(d.points) do
+			points[i] = { p.x, p.y, p.ms }
+		end
+	end
+	return { c = d.c, r = d.r, x = d.x, y = d.y, tx = d.tx, ty = d.ty, points = points, pressure = d.pressure }
+end
+
 local function event_view(e)
 	local cmd = e:command()
 	local href, url = e:link()
@@ -382,7 +422,9 @@ local function event_view(e)
 		c = e:c(),
 		r = e:r(),
 		fit_rows = e:fit_rows(),
-		drag = e:drag(),
+		drag = drag_view(e:drag()),
+		move = e:move(),
+		step = e:step(),
 		hover = e:hover(),
 		area = e:area(),
 		count = e:count(),
@@ -392,7 +434,13 @@ local function event_view(e)
 		cut = e:cut(),
 		gesture = e:gesture(),
 		wheel = e:wheel(),
-		command = cmd and { name = cmd.name, key = cmd.key, text = cmd.text or "", has_text = cmd.text ~= nil },
+		command = cmd and {
+			name = cmd.name,
+			key = cmd.key,
+			text = cmd.text or "",
+			has_text = cmd.text ~= nil,
+			times = cmd.times,
+		},
 	}
 end
 
@@ -647,6 +695,48 @@ local function run_detect(v)
 	return true
 end
 
+-- pace ------------------------------------------------------------------------
+
+local function run_pace(v)
+	local acks = hotty.acks({ version = not absent(v.v) and v.v or hotty.VERSION })
+	local dec = hotty.decoder()
+	for i, op in ipairs(v.ops) do
+		if op.read then
+			for _, seq in ipairs(op.read) do
+				local result, m = dec:feed(seq)
+				local e = result == hotty.COMPLETE and m:event()
+				if not e then
+					return false, "op " .. i .. ": " .. show(seq) .. " is no event"
+				end
+				acks:read(e)
+			end
+		elseif op.stamp then
+			local got, keys = commands_of(acks:stamp(op.stamp))
+			if not got then
+				return false, "op " .. i .. ": " .. keys
+			end
+			if not equal(got, want_of(op.out)) then
+				return false, "op " .. i .. ": stamped " .. show(got)
+			end
+			-- ack goes after every other key (SDK.md §4.9).
+			for j, ks in pairs(keys) do
+				for at, k in ipairs(ks) do
+					if k == "ack" and at ~= #ks then
+						return false, "op " .. i .. ": command " .. j .. " has ack before " .. ks[at + 1]
+					end
+				end
+			end
+		elseif op.reset then
+			acks:reset(op.reset)
+		elseif op.reset_stream then
+			acks:reset_stream()
+		else
+			return false, "op " .. i .. ": unknown " .. show(op)
+		end
+	end
+	return true
+end
+
 -- main ------------------------------------------------------------------------
 
 -- Values compared as JSON: null and vim.NIL alike, numbers as numbers.
@@ -835,6 +925,7 @@ local function main()
 		{ "keys", run_keys },
 		{ "keymap", run_keymap },
 		{ "edit", run_edit },
+		{ "pace", run_pace },
 	}
 	for _, s in ipairs(sections) do
 		local section, run = s[1], s[2]
@@ -866,6 +957,7 @@ local function main()
 		"keys",
 		"keymap",
 		"edit",
+		"pace",
 	}) do
 		local c = counts[s]
 		if c then

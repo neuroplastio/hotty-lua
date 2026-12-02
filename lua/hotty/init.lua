@@ -29,8 +29,8 @@ M.NUMBER = "7279" -- the OSC number
 M.CHUNK = 4096 -- the most base64 bytes in one sequence
 M.MAX_SIZE = 1000 -- the most columns or rows of a surface
 M.MAX_NAME = 64 -- the longest surface name
-M.VERSION = "0.10" -- the newest protocol version this SDK speaks (SPEC §4)
-M.VERSIONS = { "0.9", "0.10" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
+M.VERSION = "0.11" -- the newest protocol version this SDK speaks (SPEC §4)
+M.VERSIONS = { "0.10", "0.11" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
 M.COMPRESS_FROM = 256 -- the smallest payload a program may compress
 M.SCAN_MAX = 65536 -- the longest hotty sequence a Scanner takes
 
@@ -47,6 +47,7 @@ M.EVENT_FOCUS = "focus"
 M.EVENT_BLUR = "blur"
 M.EVENT_FIT = "fit"
 M.EVENT_HOVER = "hover"
+M.EVENT_MOVE = "move" -- the pointer over an element with move, no button held, or out of it (SPEC §9.4)
 M.EVENT_VIEW = "view"
 M.EVENT_DRAG_START = "dragstart"
 M.EVENT_DRAG = "drag"
@@ -71,6 +72,7 @@ M.EVENTS = {
 	"blur",
 	"fit",
 	"hover",
+	"move",
 	"view",
 	"dragstart",
 	"drag",
@@ -347,7 +349,8 @@ end
 -- The reply options: n numbers the command and asks for its reply (q=0), q
 -- sets the quiet level, and a q given wins over the one n implies, whatever
 -- the order (SDK.md §3.4.2). q goes out only where the wire does not imply
--- it: 0 with n, else 1 (SPEC §3.5).
+-- it: 0 with n, else 1 (SPEC §3.5). ack, the events of the surface or the
+-- terminal's stream the program is done with (SPEC §9.10), goes out last.
 local function command(pairs_, payload, default_q, opts)
 	local n, q = opts and opts.n, opts and opts.q
 	if n ~= nil then
@@ -360,10 +363,13 @@ local function command(pairs_, payload, default_q, opts)
 	if q ~= implied then
 		pairs_[#pairs_ + 1] = { "q", int(q) }
 	end
+	if opts and opts.ack ~= nil then
+		pairs_[#pairs_ + 1] = { "ack", int(opts.ack) }
+	end
 	return M.encode(pairs_, payload, opts)
 end
 
---- The versions the query lists, lowest first, comma-separated ("0.9,0.10").
+--- The versions the query lists, lowest first, comma-separated ("0.10,0.11").
 function M.query_versions()
 	local list = {}
 	for i = 1, #M.VERSIONS do
@@ -401,6 +407,11 @@ function M.withdraw_late()
 	return M.encode({ { "a", "q" }, { "q", int(M.NO_REPLY) } })
 end
 
+--- Every builder that names a surface takes opts.ack, as ready and edit do
+--- for the terminal's stream: the count of events the program is done with
+--- (SPEC §9.10), which goes out last. A program seldom gives it: hotty.acks
+--- keeps the count and stamps it on what the SDK layer sends (SDK.md §4.9).
+
 --- Sends a surface's document (SPEC §5.1). opts: n, q (default 1);
 --- detached, which creates it detached (d=1); and scroll, the axes along
 --- which it scrolls, a bitmask of SCROLL_VERTICAL and SCROLL_HORIZONTAL (0 or
@@ -418,9 +429,10 @@ end
 
 -- A placement's control (SDK.md §3.4.1). A placement is a table: cols, rows
 -- (0 or nil is auto), window {x, y, w, h}, z, press, fit, hover, keep_cursor,
--- backdrop. press, fit and hover belong to the surface (SPEC §5.2), so each
--- is true (p=1), false (p=0) or nil, which sends nothing and leaves it as it
--- was. backdrop, like z, is the placement's: true sends b=1, after z, and a
+-- backdrop, pace. press, fit, hover and pace belong to the surface (SPEC
+-- §5.2), so each is true (p=1), false (p=0) or nil, which sends nothing and
+-- leaves it as it was; pace goes out after v, and paces the surface's
+-- frequent events by the program's answers (SPEC §9.10). backdrop, like z, is the placement's: true sends b=1, after z, and a
 -- host that lists the feature backdrop draws the placement under the cells;
 -- false or nil sends nothing, and the placement is above them. A host
 -- without the feature ignores b, so a program asks Caps:has first.
@@ -450,7 +462,7 @@ local function placement_pairs(surface, pl)
 	if pl.backdrop then
 		p[#p + 1] = { "b", "1" }
 	end
-	for _, f in ipairs({ { "p", pl.press }, { "f", pl.fit }, { "v", pl.hover } }) do
+	for _, f in ipairs({ { "p", pl.press }, { "f", pl.fit }, { "v", pl.hover }, { "pace", pl.pace } }) do
 		if f[2] == true then
 			p[#p + 1] = { f[1], "1" }
 		elseif f[2] == false then
@@ -768,6 +780,9 @@ function M.hit(surface, c, r, opts)
 	if opts.q ~= nil and opts.q ~= M.REPLY_ALWAYS then
 		p[#p + 1] = { "q", int(opts.q) }
 	end
+	if opts.ack ~= nil then
+		p[#p + 1] = { "ack", int(opts.ack) }
+	end
 	return M.encode(p)
 end
 
@@ -775,9 +790,26 @@ end
 --- "copy", "cut", "paste", "undo", "redo": their keys, the host's edit
 --- shortcuts (caps.edit), then reach the program as command events in place
 --- of their bytes. Each replaces the last; none takes nothing. It holds for
---- the screen it is sent on. opts: n, q (default 2).
+--- the screen it is sent on. opts: n, q (default 2), ack; and pace, which
+--- paces a held key's repeats by the program's answers and merges them into
+--- one command with times (pace=1, SPEC §10.6).
 function M.edit(names, opts)
-	return command({ { "a", "edit" }, { "take", table.concat(names or {}, ",") } }, nil, M.NO_REPLY, opts)
+	local p = { { "a", "edit" }, { "take", table.concat(names or {}, ",") } }
+	if opts and opts.pace then
+		p[#p + 1] = { "pace", "1" }
+	end
+	return command(p, nil, M.NO_REPLY, opts)
+end
+
+--- Answers a paced surface's events, or with no surface (nil or "") the
+--- terminal's stream, and changes nothing (SPEC §9.10): a=ready. opts: n, q
+--- (default 2), ack, the count it answers, which hotty.acks keeps.
+function M.ready(surface, opts)
+	local p = { { "a", "ready" } }
+	if surface and surface ~= "" then
+		p[#p + 1] = { "s", surface }
+	end
+	return command(p, nil, M.NO_REPLY, opts)
 end
 
 --- Tells the host what the program can do now (SPEC §10.7): its menu, a tree
@@ -977,7 +1009,22 @@ end
 -- of each value of a map keyed by strings. A field not named is not
 -- checked, as one the SDK does not know is ignored (SDK.md §2.7).
 local AREA = { c = "int", r = "int", w = "int", h = "int" }
-local DRAG = { c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int", finger = "int" }
+-- A precise drag's points (SPEC §9.1): arrays of three ints, which
+-- Message:event checks the length of, and a pen's pressure, floats.
+local POINTS = { { "int" } }
+local PRESSURE = { "float" }
+local DRAG = {
+	c = "int",
+	r = "int",
+	mods = "int",
+	x = "int",
+	y = "int",
+	tx = "int",
+	ty = "int",
+	finger = "int",
+	pts = POINTS,
+	pressure = PRESSURE,
+}
 local DRAG_START = {
 	c = "int",
 	r = "int",
@@ -989,9 +1036,22 @@ local DRAG_START = {
 	finger = "int",
 	button = "int",
 	pointer = "str",
+	pts = POINTS,
+	pressure = PRESSURE,
 }
-local DRAG_END =
-	{ c = "int", r = "int", mods = "int", x = "int", y = "int", tx = "int", ty = "int", finger = "int", cut = "bool" }
+local DRAG_END = {
+	c = "int",
+	r = "int",
+	mods = "int",
+	x = "int",
+	y = "int",
+	tx = "int",
+	ty = "int",
+	finger = "int",
+	cut = "bool",
+	pts = POINTS,
+	pressure = PRESSURE,
+}
 local GESTURE = { c = "int", r = "int", x = "int", y = "int", fingers = "int", scale = "float", angle = "float" }
 local GESTURE_START = {
 	c = "int",
@@ -1021,10 +1081,20 @@ local CAPS = {
 }
 -- Each kind's detail (SPEC §9); a kind not here carries none the SDK reads.
 local DETAIL = {
-	click = { value = "str", href = "str", url = "str", area = AREA, mods = "int", count = "int", pointer = "str" },
+	click = {
+		value = "str",
+		href = "str",
+		url = "str",
+		area = AREA,
+		mods = "int",
+		count = "int",
+		pointer = "str",
+		x = "int",
+		y = "int",
+	},
 	-- button, c and r as an 0.8 host sent them for its secondary press.
-	press = { area = AREA, mods = "int", button = "int", c = "int", r = "int", pointer = "str" },
-	contextmenu = { area = AREA, mods = "int", c = "int", r = "int", pointer = "str" },
+	press = { area = AREA, mods = "int", button = "int", c = "int", r = "int", pointer = "str", x = "int", y = "int" },
+	contextmenu = { area = AREA, mods = "int", c = "int", r = "int", pointer = "str", x = "int", y = "int" },
 	auxclick = {
 		button = "int",
 		value = "str",
@@ -1034,6 +1104,8 @@ local DETAIL = {
 		mods = "int",
 		c = "int",
 		r = "int",
+		x = "int",
+		y = "int",
 	},
 	change = { checked = "bool", value = "str", rev = "int" },
 	input = { value = "str", rev = "int", sel = { "int" } },
@@ -1059,8 +1131,9 @@ local DETAIL = {
 	},
 	pointer = { pointer = "str" },
 	hover = { c = "int", r = "int", out = "bool" },
+	move = { c = "int", r = "int", x = "int", y = "int", mods = "int", pointer = "str", out = "bool" },
 	view = { ["in"] = { ["*"] = AREA }, ["end"] = "bool" },
-	command = { name = "str", key = "str", text = "str" },
+	command = { name = "str", key = "str", text = "str", times = "int" },
 	caps = CAPS,
 }
 
@@ -1292,6 +1365,15 @@ function Message:event()
 			end
 		end
 	end
+	if d and d.pts then
+		-- Each point is x, y and ms, and no more.
+		for _, p in ipairs(d.pts) do
+			if #p ~= 3 then
+				d = nil
+				break
+			end
+		end
+	end
 	return setmetatable({
 		message = self,
 		surface = c.s,
@@ -1404,8 +1486,12 @@ end
 
 --- A drag's cell: {c, r}; its steps x and y for an element with data-steps,
 --- and tx and ty in t, for a t with drop in its data-on and data-steps (SPEC
---- §9.1), each nil when the detail has none; 0 is a step like any other. The
---- keys held are the event's mods.
+--- §9.1), each nil when the detail has none; 0 is a step like any other. A
+--- precise drag's points, on an element with path: points, each {x, y, ms},
+--- the steps and the whole milliseconds since the dragstart, every move since
+--- the event before, oldest first; and a pen's pressure at each, floats from
+--- 0 to 1; each nil when the detail has none. The keys held are the event's
+--- mods.
 function Event:drag()
 	local k = self.kind
 	if k ~= M.EVENT_DRAG_START and k ~= M.EVENT_DRAG and k ~= M.EVENT_DRAG_END then
@@ -1415,14 +1501,27 @@ function Event:drag()
 	if d.c == nil or d.r == nil then
 		return nil
 	end
-	return { c = d.c, r = d.r, x = d.x, y = d.y, tx = d.tx, ty = d.ty }
+	local points, pressure
+	if d.pts then
+		points = {}
+		for i, p in ipairs(d.pts) do
+			points[i] = { x = p[1], y = p[2], ms = p[3] }
+		end
+	end
+	if d.pressure then
+		pressure = {}
+		for i, v in ipairs(d.pressure) do
+			pressure[i] = v
+		end
+	end
+	return { c = d.c, r = d.r, x = d.x, y = d.y, tx = d.tx, ty = d.ty, points = points, pressure = pressure }
 end
 
 --- The kind of pointer that made the event (SPEC §9), as it came: "mouse",
 --- "pen", "touch", or a later kind, which a program takes as "mouse"; ""
 --- where the detail has none: from the keyboard, on the events that follow
---- a dragstart or a gesturestart, and in a 0.9 session. Read on click,
---- press, contextmenu, dragstart, gesturestart, wheel and pointer.
+--- a dragstart or a gesturestart. Read on click, press, contextmenu,
+--- dragstart, gesturestart, wheel, move and pointer.
 function Event:pointer()
 	local schema = DETAIL[self.kind]
 	return schema and schema.pointer and self.detail.pointer or ""
@@ -1501,6 +1600,42 @@ function Event:hover()
 	return { c = d.c, r = d.r, out = false }
 end
 
+--- Where the pointer is over an element with move in its data-on, with no
+--- button held (SPEC §9.4): {c, r, x, y, out = false}, its cell and its steps
+--- x and y (each nil where the detail has none), or {out = true} when it
+--- left; nil where the detail has neither a cell nor out. The keys held and
+--- the kind of pointer are the event's mods and pointer.
+function Event:move()
+	if self.kind ~= M.EVENT_MOVE then
+		return nil
+	end
+	local d = self.detail
+	if d.out == true then
+		return { out = true }
+	end
+	if d.c == nil or d.r == nil then
+		return nil
+	end
+	return { c = d.c, r = d.r, x = d.x, y = d.y, out = false }
+end
+
+local STEPPED = { click = true, press = true, auxclick = true, contextmenu = true }
+
+--- The pointer's step in t on a click, a press, an auxclick or a
+--- contextmenu of an element with data-steps (SPEC §9, Steps): {x, y},
+--- each nil where the detail has none; nil where it has neither, as from
+--- the keyboard.
+function Event:step()
+	if not STEPPED[self.kind] then
+		return nil
+	end
+	local d = self.detail
+	if d.x == nil and d.y == nil then
+		return nil
+	end
+	return { x = d.x, y = d.y }
+end
+
 --- A click's place in its run of clicks on its element, as the user's
 --- platform counts them (SPEC §9): 2 for the second click of a double
 --- click, 1 for a single click or the keyboard's; nil for another kind.
@@ -1549,15 +1684,17 @@ local function has(list, v)
 	return false
 end
 
---- An edit command's (SPEC §10.6, §10.7): {name, key, text}, key "" from the
---- terminal's menu or a pick from the program's, text nil when a paste
---- carries none; nil for another kind or a detail with no name.
+--- An edit command's (SPEC §10.6, §10.7): {name, key, text, times}, key ""
+--- from the terminal's menu or a pick from the program's, text nil when a
+--- paste carries none, and times the key presses a held key's repeats
+--- merged stand for, 1 when the detail has none: the program does the
+--- command times times. nil for another kind or a detail with no name.
 function Event:command()
 	local d = self.detail
 	if self.kind ~= M.EVENT_COMMAND or type(d.name) ~= "string" then
 		return nil
 	end
-	return { name = d.name, key = d.key or "", text = d.text }
+	return { name = d.name, key = d.key or "", text = d.text, times = d.times or 1 }
 end
 
 --- A caps event's capabilities that changed (SPEC §4): a Caps whose raw has
@@ -2379,6 +2516,258 @@ function Detector:finish(now)
 	self:update()
 end
 Detector["end"] = Detector.finish
+
+-- Pacing (SDK.md §4.9) -------------------------------------------------------------
+
+-- The key under which Acks counts the terminal's stream, the events with no
+-- surface: no surface name is empty.
+local STREAM = ""
+
+-- A control's value of k: from a message, a control (hotty.control), a map
+-- of values, or a list of {key, value}.
+local function control_value(c, k)
+	if type(c) ~= "table" then
+		return nil
+	end
+	local mt = getmetatable(c)
+	if mt == Message then
+		return c.control[k]
+	elseif mt == Control then
+		return c.values[k]
+	elseif c[1] ~= nil then
+		local v
+		for _, p in ipairs(c) do
+			if p[1] == k then
+				v = p[2]
+			end
+		end
+		return v
+	end
+	return c[k]
+end
+
+--- A command's ack (SPEC §9.10): a whole number, or nil where it has none,
+--- or one that is not a whole number from 0 to 2^53 - 1 in decimal. m is a
+--- message, a control (hotty.control), a map of values, or a list of {key,
+--- value}.
+function M.ack_of(m)
+	local v = control_value(m, "ack")
+	if type(v) ~= "string" or not find(v, "^%d+$") then
+		return nil
+	end
+	local n = tonumber(v)
+	if n > MAX_INT then
+		return nil
+	end
+	return n
+end
+
+--- The control with ack set to n: after every other key, and before o and
+--- m, which go last. control is a control (hotty.control), which comes back
+--- as a new one, or a list of {key, value}, which comes back as a new list.
+function M.with_ack(control, n)
+	local list = control_pairs(control)
+	local out = {}
+	for _, p in ipairs(list) do
+		if p[1] ~= "ack" then
+			out[#out + 1] = { p[1], p[2] }
+		end
+	end
+	local at = #out + 1
+	while at > 1 and (out[at - 1][1] == "o" or out[at - 1][1] == "m") do
+		at = at - 1
+	end
+	insert(out, at, { "ack", int(n) })
+	if getmetatable(control) == Control then
+		return M.control(out)
+	end
+	return out
+end
+
+-- A version's major and minor as numbers, or nil.
+local function version_numbers(v)
+	local major, minor = tostring(v or ""):match("^(%d+)%.(%d+)$")
+	if not major then
+		return nil
+	end
+	return tonumber(major), tonumber(minor)
+end
+
+local Acks = {}
+Acks.__index = Acks
+M.Acks = Acks
+
+--- The counts a program answers its paced surfaces with (SDK.md §4.9): for
+--- each surface, how many of its events the program has read, and one count
+--- for the terminal's stream, the events with no surface. opts.version is
+--- the session's, as the capabilities give it (Caps.v), VERSION when nil:
+--- in a 0.10 session nothing is stamped. acks.version may be set as the
+--- session changes.
+function M.acks(opts)
+	return setmetatable({
+		version = opts and opts.version or M.VERSION,
+		counts = {}, -- surface (STREAM: the stream) to events read
+		sent = {}, -- surface (STREAM: the stream) to the last ack that went there
+		paced = {}, -- surfaces placed with pace=1, and STREAM for a paced stream
+	}, Acks)
+end
+
+-- Whether the session's version has acks: 0.11 or later.
+function Acks:stamps()
+	local major, minor = version_numbers(self.version)
+	return major ~= nil and (major > 0 or minor >= 11)
+end
+
+--- Counts one event, under its surface or the stream, as it is handed to
+--- the program, before any handler runs: an event the program then drops
+--- is read.
+function Acks:read(event)
+	local key = event and event.surface or STREAM
+	self.counts[key] = (self.counts[key] or 0) + 1
+end
+
+--- How many events of a surface, or with nil (or "") of the stream, the
+--- program has read since its count started.
+function Acks:count(surface)
+	return self.counts[surface or STREAM] or 0
+end
+
+--- Starts a surface's count again: its document was sent again after a
+--- loss, which the host takes as new.
+function Acks:reset(surface)
+	self.counts[surface], self.sent[surface], self.paced[surface] = nil, nil, nil
+end
+
+--- Starts the stream's count again, at a new answer to the query: a late
+--- answer, or a terminal that attaches.
+function Acks:reset_stream()
+	self.counts[STREAM], self.sent[STREAM] = nil, nil
+end
+
+-- Every surface's count starts again: a Del of all, or a full reset.
+function Acks:reset_all()
+	for _, t in ipairs({ self.counts, self.sent, self.paced }) do
+		for k in pairs(t) do
+			if k ~= STREAM then
+				t[k] = nil
+			end
+		end
+	end
+end
+
+-- One command's control text and what follows it (";" and its payload, and
+-- the terminator), stamped.
+function Acks:stamp_one(ctl, rest)
+	local list, values = {}, {}
+	if ctl ~= "" then
+		for part in (ctl .. ":"):gmatch("([^:]*):") do
+			local eq = find(part, "=", 1, true)
+			local k, v = eq and sub(part, 1, eq - 1) or part, eq and sub(part, eq + 1) or ""
+			list[#list + 1] = { k, v }
+			values[k] = v
+		end
+	end
+	local a = values.a
+	if a == nil or a == "q" then
+		return nil
+	end
+	local key = values.s or STREAM
+	if a == "place" and key ~= STREAM and (values.pace == "0" or values.pace == "1") then
+		self.paced[key] = values.pace == "1" or nil
+	elseif a == "edit" and key == STREAM then
+		self.paced[STREAM] = values.pace == "1" or nil
+	end
+	local out
+	if values.ack ~= nil then
+		self.sent[key] = M.ack_of(values)
+	elseif self:stamps() then
+		local n = self:count(key)
+		self.sent[key] = n
+		local parts = {}
+		for i, p in ipairs(M.with_ack(list, n)) do
+			parts[i] = p[1] .. "=" .. p[2]
+		end
+		out = PREFIX .. concat(parts, ":") .. rest
+	end
+	if a == "del" and key ~= STREAM then
+		self:reset(key)
+	elseif a == "del" and values.id == nil then
+		self:reset_all()
+	end
+	return out
+end
+
+--- Puts ack on each command in data, the bytes the program writes, in its
+--- control, on a chunked command's first chunk, after every other key and
+--- before o and m: a command that names a surface gets that surface's count,
+--- and one with none, but the query, gets the stream's. An ack already there
+--- stays. It sees a Del of a surface, a Del of all and a full reset (ESC c)
+--- go out, and forgets the surfaces they remove; and it notes which
+--- surfaces, and whether the stream, are paced, from the placements and
+--- a=edit it sees. In a 0.10 session it stamps nothing. Returns the bytes.
+function Acks:stamp(data)
+	if data == nil or data == "" then
+		return data
+	end
+	local out, k = {}, 0
+	local i, from, n = 1, 1, #data
+	while true do
+		local j = find(data, ESC, from, true)
+		if not j then
+			break
+		end
+		from = j + 1
+		if sub(data, j + 1, j + 1) == "c" then
+			self:reset_all()
+			from = j + 2
+		elseif sub(data, j, j + #PREFIX - 1) == PREFIX then
+			local c = find(data, "[;\7\27]", j + #PREFIX)
+			local t = c and find(data, "[\7\27]", c)
+			local stop = t and (byte(data, t) == 7 and t or (sub(data, t, t + 1) == ST and t + 1))
+			if stop then
+				local stamped = self:stamp_one(sub(data, j + #PREFIX, c - 1), sub(data, c, stop))
+				if stamped then
+					k = k + 1
+					out[k] = sub(data, i, j - 1)
+					k = k + 1
+					out[k] = stamped
+					i = stop + 1
+				end
+				from = stop + 1
+			end
+		end
+		if from > n then
+			break
+		end
+	end
+	if k == 0 then
+		return data
+	end
+	k = k + 1
+	out[k] = sub(data, i)
+	return join(out, k)
+end
+
+--- The Ready commands due, stamped, as they go out: one for each paced
+--- surface, and the stream where it is paced, whose count rose since the
+--- last ack that went there; "" when none is, and in a 0.10 session.
+function Acks:ready()
+	if not self:stamps() then
+		return ""
+	end
+	local due = {}
+	for key in pairs(self.paced) do
+		if self:count(key) > (self.sent[key] or 0) then
+			due[#due + 1] = key
+		end
+	end
+	table.sort(due)
+	local cmds = {}
+	for i, key in ipairs(due) do
+		cmds[i] = M.ready(key)
+	end
+	return self:stamp(join(cmds, #cmds))
+end
 
 -- Keys (SDK.md §3.10) ------------------------------------------------------------
 

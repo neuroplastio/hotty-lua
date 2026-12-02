@@ -1250,8 +1250,8 @@ test("doc's scroll: the axes as given; nil and 0 send no key", function()
 end)
 
 test("query: the SDK's version, and late after it", function()
-	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.9,0.10\27\\\27[c")
-	eq(hotty.query(3, { late = true }), "\27]7279;a=q:n=3:v=0.9,0.10:late=1\27\\\27[c")
+	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.10,0.11\27\\\27[c")
+	eq(hotty.query(3, { late = true }), "\27]7279;a=q:n=3:v=0.10,0.11:late=1\27\\\27[c")
 	eq(hotty.withdraw_late(), "\27]7279;a=q:q=2\27\\", "no version")
 	local last = hotty.CODES[#hotty.CODES]
 	eq(last, hotty.EVERSION)
@@ -1603,6 +1603,118 @@ test("events: the kind of pointer, a drag's finger and cut, gestures and the whe
 	eq(m:event().surface, nil, "the terminal's")
 end)
 
+test(
+	"events: move, a click's step, a drag's points and pressure, a command's times (SPEC §9, §9.1, §9.4, §10.6)",
+	function()
+		eq(hotty.EVENT_MOVE, "move")
+		local m = ev("move", mp.pack({ c = 3, r = 1, x = 5, mods = 4, pointer = "pen" }))
+		eq(m:move().c, 3)
+		eq(m:move().x, 5)
+		eq(m:move().y, nil)
+		eq(m:move().out, false)
+		eq(m:mods(), hotty.MOD_CTRL)
+		eq(m:pointer(), hotty.POINTER_PEN)
+		eq(ev("move", mp.pack({ out = true })):move().out, true)
+		eq(ev("move", mp.pack({ mods = 1 })):move(), nil, "no cell, not out")
+		eq(ev("hover", mp.pack({ c = 1, r = 1 })):move(), nil, "a hover is no move")
+		eq(ev("click", mp.pack({ x = 0 })):step().x, 0, "0 is a step")
+		eq(ev("click", mp.pack({ x = 0 })):step().y, nil)
+		eq(ev("click", mp.pack({ mods = 1 })):step(), nil, "the keyboard's")
+		eq(ev("dragstart", mp.pack({ c = 1, r = 0, x = 2 })):step(), nil, "a drag's steps are its drag's")
+		local d = ev(
+			"drag",
+			mp.pack({
+				c = 2,
+				r = 0,
+				pts = mp.array({ mp.array({ 1, 2, 0 }), mp.array({ 3, 4, 70000 }) }),
+				pressure = mp.array({ mp.float(0.5), mp.float(1) }),
+			})
+		):drag()
+		eq(#d.points, 2)
+		eq(d.points[2].x .. "," .. d.points[2].y .. "," .. d.points[2].ms, "3,4,70000")
+		eq(d.pressure[1], 0.5)
+		eq(d.pressure[2], 1, "a whole float is a float")
+		eq(ev("drag", mp.pack({ c = 2, r = 0 })):drag().points, nil)
+		eq(ev("drag", mp.pack({ c = 2, r = 0, pressure = mp.array({ 1 }) })):drag(), nil, "an int for a float")
+		eq(ev("drag", mp.pack({ c = 2, r = 0, pts = mp.array({ mp.array({ 1, 2 }) }) })):drag(), nil, "two ints")
+		eq(ev("command", mp.pack({ name = "undo", times = 3 })):command().times, 3)
+		eq(ev("command", mp.pack({ name = "undo" })):command().times, 1, "1 when absent")
+	end
+)
+
+test("ready, pace and ack: ack goes out last; edit's pace only when true (SPEC §9.10, SDK.md §3.4.2)", function()
+	eq(hotty.ready(), "\27]7279;a=ready:q=2\27\\")
+	eq(hotty.ready(""), hotty.ready(), "an empty surface is the stream")
+	eq(hotty.ready("x", { ack = 3 }), "\27]7279;a=ready:s=x:q=2:ack=3\27\\")
+	eq(hotty.edit({ "copy" }, { pace = false }), hotty.edit({ "copy" }), "pace=0 is no pace")
+	eq(hotty.hit("x", 1, 2, { q = 1, ack = 0 }), "\27]7279;a=hit:s=x:c=1:r=2:q=1:ack=0\27\\")
+	eq(
+		hotty.place("x", { cols = 4, rows = 1, press = false, pace = true, keep_cursor = true }),
+		"\27]7279;a=place:s=x:c=4:r=1:p=0:pace=1:C=1\27\\",
+		"pace after v, before C"
+	)
+end)
+
+test("ack_of and with_ack: a whole number, set after every key but o and m (SDK.md §4.9)", function()
+	eq(hotty.ack_of({ { "a", "ready" }, { "ack", "12" } }), 12)
+	eq(hotty.ack_of(hotty.control({ { "ack", "0" } })), 0)
+	eq(hotty.ack_of({ ack = "007" }), 7)
+	for _, bad in ipairs({ "-1", "1.5", "", "x", "9007199254740992" }) do
+		eq(hotty.ack_of({ ack = bad }), nil, bad)
+	end
+	eq(hotty.ack_of({ ack = "9007199254740991" }), 9007199254740991)
+	local _, m = hotty.decoder():feed("\27]7279;a=ready:s=x:ack=4\27\\")
+	eq(hotty.ack_of(m), 4)
+	local list = hotty.with_ack({ { "a", "doc" }, { "ack", "1" }, { "s", "x" }, { "o", "z" }, { "m", "1" } }, 5)
+	local keys = {}
+	for i, p in ipairs(list) do
+		keys[i] = p[1] .. "=" .. p[2]
+	end
+	eq(table.concat(keys, ":"), "a=doc:s=x:ack=5:o=z:m=1")
+	local c = hotty.with_ack(hotty.control({ { "a", "ready" } }), 2)
+	eq(c:get("ack"), "2")
+	eq(c.keys[2], "ack")
+end)
+
+test(
+	"acks: stamp keeps what is no command, puts ack before o and m, and ready answers the paced (SDK.md §4.9)",
+	function()
+		local acks = hotty.acks()
+		local function read(s, e)
+			local ctl = s and { { "a", "ev" }, { "s", s }, { "e", e } } or { { "a", "ev" }, { "e", e } }
+			local _, m = hotty.decoder():feed(hotty.encode(ctl))
+			acks:read(m:event())
+		end
+		read("x", "dragstart")
+		read("x", "drag")
+		eq(acks:count("x"), 2)
+		eq(acks:count(), 0)
+		eq(acks:stamp("\27]7279;a=doc:s=x:o=z;eJw=\27\\"), "\27]7279;a=doc:s=x:ack=2:o=z;eJw=\27\\")
+		eq(
+			acks:stamp("\27]7279;a=doc:s=x:m=1;QQ==\7\27]7279;m=0;QQ==\7"),
+			"\27]7279;a=doc:s=x:ack=2:m=1;QQ==\7\27]7279;m=0;QQ==\7"
+		)
+		eq(acks:stamp("\27]8;;http://x\27\\a\27]8;;\27\\"), "\27]8;;http://x\27\\a\27]8;;\27\\", "another OSC")
+		eq(acks:stamp("\27]7279;a=place:s=x:c=1"), "\27]7279;a=place:s=x:c=1", "unterminated: as it is")
+		eq(acks:ready(), "", "x is not paced")
+		acks:stamp(hotty.place("x", { cols = 4, rows = 1, pace = true }))
+		eq(acks:ready(), "", "nothing read since the placement's ack")
+		read("x", "drag")
+		eq(acks:ready(), "\27]7279;a=ready:s=x:q=2:ack=3\27\\")
+		eq(acks:ready(), "", "answered")
+		acks:stamp(hotty.edit({ "copy" }, { pace = true }))
+		read(nil, "command")
+		read("x", "drag")
+		eq(acks:ready(), "\27]7279;a=ready:q=2:ack=1\27\\\27]7279;a=ready:s=x:q=2:ack=4\27\\", "the stream first")
+		acks:stamp(hotty.place("x", { cols = 4, rows = 1, pace = false }))
+		read("x", "drag")
+		eq(acks:ready(), "", "pace=0")
+		acks.version = "0.10"
+		eq(acks:stamp(hotty.ready("x")), hotty.ready("x"), "a 0.10 session")
+		eq(acks:ready(), "")
+	end
+)
+
 test("features: named, and asked with has", function()
 	eq(table.concat(hotty.FEATURES, " "), "passthrough hover count menu backdrop")
 	eq(hotty.FEATURE_MENU, "menu")
@@ -1611,17 +1723,18 @@ test("features: named, and asked with has", function()
 	eq(c:has(hotty.FEATURE_BACKDROP), true)
 	eq(hotty.caps(mp.pack({ v = hotty.VERSION, features = { "hover" } })):has(hotty.FEATURE_BACKDROP), false)
 	eq(hotty.MENU_DEPTH, 8)
-	eq(hotty.VERSION, "0.10")
-	eq(table.concat(hotty.VERSIONS, " "), "0.9 0.10", "lowest first")
-	eq(hotty.query_versions(), "0.9,0.10", "the query lists them lowest first")
-	eq(hotty.speaks("0.9") and hotty.speaks("0.10"), true)
+	eq(hotty.VERSION, "0.11")
+	eq(table.concat(hotty.VERSIONS, " "), "0.10 0.11", "lowest first")
+	eq(hotty.query_versions(), "0.10,0.11", "the query lists them lowest first")
+	eq(hotty.speaks("0.10") and hotty.speaks("0.11"), true)
 	eq(
-		hotty.speaks("0.8")
+		hotty.speaks("0.9")
+			or hotty.speaks("0.8")
 			or hotty.speaks("0.1")
 			or hotty.speaks("0.10.0")
 			or hotty.speaks("0.5")
 			or hotty.speaks("99.0")
-			or hotty.speaks("0.9,0.10")
+			or hotty.speaks("0.10,0.11")
 			or hotty.speaks(nil),
 		false
 	)
@@ -1859,14 +1972,14 @@ test("detector: a reply to the query is a host only in the SDK's version", funct
 		eq(d.caps, nil)
 		eq(d.deadline, 310)
 	end
-	for _, v in ipairs({ "0.9", "0.10" }) do
+	for _, v in ipairs({ "0.10", "0.11" }) do
 		local d = hotty.detector()
 		d:start(0)
 		eq(d:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = v })), 10), true)
 		eq(d.state, hotty.NATIVE, "a " .. v .. " host")
 		eq(d.caps.v, v, "caps.v is the version met")
 	end
-	for _, v in ipairs({ "99.0", "0.8" }) do
+	for _, v in ipairs({ "99.0", "0.9" }) do
 		local other = hotty.detector()
 		other:start(0)
 		other:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = v })), 10)
@@ -1876,9 +1989,9 @@ test("detector: a reply to the query is a host only in the SDK's version", funct
 	local d = hotty.detector({ late = true })
 	d:start(0)
 	d:reply(reply({ { "a", "err" }, { "n", "1" }, { "re", "q" } }), 10)
-	eq(d:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = "0.9" })), 20), true)
+	eq(d:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = "0.10" })), 20), true)
 	eq(d.state, hotty.NATIVE, "with late, a host after the error")
-	eq(d.caps.v, "0.9")
+	eq(d.caps.v, "0.10")
 end)
 
 -- keys, field -------------------------------------------------------------------
