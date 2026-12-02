@@ -5,16 +5,17 @@ HTML over the TTY. With it, a Lua program shows small HTML documents, called
 surfaces, on rectangles of cells, and hears what the user does in them. It
 is written for two places: Neovim plugins, and plx scripts.
 
-It speaks hotty 0.10 and 0.9. The query lists both versions lowest first
-(`v=0.9,0.10`), and `caps.v` is the one the host negotiated. An 0.8 host
+It speaks hotty 0.11 and 0.10. The query lists both versions lowest first
+(`v=0.10,0.11`), and `caps.v` is the one the host negotiated. A 0.9 host
 leads to the cells rendition. Replies, events, and deltas carry MessagePack
 bodies, and keys use myelin key names 0.1. See
-[Upgrading from 0.9](#upgrading-from-09), [from 0.8](#upgrading-from-08),
+[Upgrading from 0.10](#upgrading-from-010), [from 0.9](#upgrading-from-09),
+[from 0.8](#upgrading-from-08),
 [from 0.7](#upgrading-from-07), [from 0.6](#upgrading-from-06),
 [from 0.5](#upgrading-from-05), [from 0.4](#upgrading-from-04),
 [from 0.3](#upgrading-from-03) and [from 0.2](#upgrading-from-02).
 
-0.10.x speaks hotty 0.10 and 0.9. The patch number belongs to this repository.
+0.11.x speaks hotty 0.11 and 0.10. The patch number belongs to this repository.
 The package is `hotty` on LuaRocks, for Lua 5.1 and
 LuaJIT:
 
@@ -23,9 +24,9 @@ luarocks install hotty
 ```
 
 `luarocks make` builds a checkout, from its rockspec
-(`hotty-0.10.0-1.rockspec`).
+(`hotty-0.11.0-1.rockspec`).
 
-It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.10.0/SDK.md)
+It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.11.0/SDK.md)
 in two layers:
 
 - `require("hotty")` is the **wire layer** (SDK.md §3): it builds commands,
@@ -70,17 +71,18 @@ an error.
 | constants (§3.1) | `NUMBER`, `CHUNK`, `MAX_SIZE`, `MAX_NAME`, `VERSION`, `VERSIONS`; `EVENT_CLICK` …, `POINTER_MOUSE`, `POINTER_PEN`, `POINTER_TOUCH`, `FEATURES`, `FEATURE_MENU` …, `BUTTON_PRIMARY` through `BUTTON_FORWARD`, `MOD_SHIFT`, `MOD_ALT`, `MOD_CTRL`, `MOD_SUPER`, `EINVAL` …, `OP_MORPH` …, `REPLY_ALWAYS`, `REPLY_ON_ERROR`, `NO_REPLY`; `SCROLL_VERTICAL`, `SCROLL_HORIZONTAL`; `REVEAL_START` …, `MENU_DEPTH` |
 | Control (§3.2) | `hotty.control(pairs)`, `:get(k)` (value, present), `:with(k, v)` |
 | Encode (§3.3) | `hotty.encode(control, payload, opts)` |
-| commands (§3.4) | `query` (`{ late = true }`), `withdraw_late`, `doc`, `place`, `place_at`, `hide`, `delta`, `set_text`, `set_var`, `set_attr`, `remove_attr`, `morph_to`, `reveal`, `scroll`, `hit`, `set_field`, `res`, `del_res`, `del`, `del_all`, `detach`, `focus`, `blur`, `edit`, `menu`, `menu_show`, `menu_hide`, `touch`, `sync` |
+| commands (§3.4) | `query` (`{ late = true }`), `withdraw_late`, `doc`, `place`, `place_at`, `hide`, `delta`, `set_text`, `set_var`, `set_attr`, `remove_attr`, `morph_to`, `reveal`, `scroll`, `hit`, `set_field`, `res`, `del_res`, `del`, `del_all`, `detach`, `focus`, `blur`, `ready`, `edit` (`{ pace = true }`), `menu`, `menu_show`, `menu_hide`, `touch`, `sync` |
 | ops (§3.4.3) | `morph`, `inner`, `replace`, `append`, `prepend`, `before`, `after`, `remove`, `attr`, `unattr`, `text`, `var`, `reveal_op`, `scroll_op`: each returns an op, a table with `op`, `target`, `key` and `value`; `delta(surface, ops, opts)` sends a list of them as one delta |
-| reply options (§3.4.2) | the last argument: `{ n = 4, q = 2 }`; `doc` also takes `detached = true` and `scroll = hotty.SCROLL_VERTICAL`. `q` goes out only where the wire does not imply it |
-| Placement (§3.4.1) | a table: `cols`, `rows`, `window = { x, y, w, h }`, `z`, `press`, `fit`, `hover` (`true` is on, `false` is off, `nil` sends nothing: they belong to the surface), `keep_cursor`, `backdrop` (`true` sends `b=1`, after `z`: under the cells, on a host whose features list `backdrop`; it belongs to the placement, as `z` does) |
+| reply options (§3.4.2) | the last argument: `{ n = 4, q = 2, ack = 7 }`; `doc` also takes `detached = true` and `scroll = hotty.SCROLL_VERTICAL`. `q` goes out only where the wire does not imply it, and `ack` last, after `n` and `q`: every builder that names a surface takes it, and `ready` and `edit` for the terminal's stream |
+| Placement (§3.4.1) | a table: `cols`, `rows`, `window = { x, y, w, h }`, `z`, `press`, `fit`, `hover`, `pace` (`true` is on, `false` is off, `nil` sends nothing: they belong to the surface; `pace` goes out after `v`), `keep_cursor`, `backdrop` (`true` sends `b=1`, after `z`: under the cells, on a host whose features list `backdrop`; it belongs to the placement, as `z` does) |
 | a host or a relay | `delta_of(msg)` (the ops, or `nil` and an EINVAL error with `op` the index at fault), `menu_of(msg)`, `menu_show_of(msg)`, `menu_level_of(tree, platform, seq)`, `menu_find(tree, name)`, `read_key(platform, name)` |
 | names (§3.5) | `valid_name(s)`, `surface_name(s)` |
 | Decoder (§3.6) | `hotty.decoder()`, `:feed(seq)` (result, message), `.invalid` |
 | Scanner (§3.7) | `hotty.scanner({ da1 = true })`, `:feed(bytes)` (segments), `:flush()`, `:holding()`, `:in_sequence()`, `.invalid` |
+| Acks (§4.9) | `hotty.acks({ version = caps.v })`, `:read(event)`, `:stamp(bytes)`, `:ready()`, `:reset(surface)`, `:reset_stream()`, `:count(surface)`, `.version`; `ack_of(msg)`, `with_ack(control, n)` |
 | Detector (§3.8) | `hotty.speaks(v)`, `hotty.query_versions()`, `hotty.detector({ n = 1, late = false })`, `:start(now)`, `:da1(now)`, `:reply(r, now)`, `:tick(now)`, `:finish(now)`; `.state`, `.caps`, `.decided`, `.done`, `.deadline` |
 | keys (§3.10) | `parse_key(name)`, `read_key(platform, name)`, `decode_keys(input)`, `key_text(key)`, `parse_keymap(platform, value)`, `resolve(platform, reader, own, inner…)`, `platform_of(caps)`, `default_edit(mod)`, `keymap:binds(key)`, `keymap:lookup(key)`, `keymap:selects(key)`, `keymap:program(key)`, `keymap:prefix(key)`, `keymap:scroll(key)`, `keymap:format()`; `TERMINAL_KEYS`, `READERS`, `ACTIONS`, `MOVES`, `SCROLL_ACTIONS`, `INSERT` |
-| messages (§3.9) | `msg:reply()`, `msg:event()`, `msg:body()`; `reply:caps()`, `reply:err()`, `reply.op`, `reply.hit`; `event:value()`, `:checked()`, `:fields()`, `:mods()`, `:button()`, `:c()`, `:r()`, `:link()`, `:fit_rows()`, `:drag()`, `:pointer()`, `:finger()`, `:cut()`, `:gesture()`, `:wheel()`, `:hover()`, `:area()`, `:count()`, `:view()`, `:command()`, `:changed()`; `hotty.caps(body)`, `caps:merge(changed)`, `caps.cell_css`, `caps.features` and the other fields; `caps:has(feature)`, `:light()` |
+| messages (§3.9) | `msg:reply()`, `msg:event()`, `msg:body()`; `reply:caps()`, `reply:err()`, `reply.op`, `reply.hit`; `event:value()`, `:checked()`, `:fields()`, `:mods()`, `:button()`, `:c()`, `:r()`, `:link()`, `:fit_rows()`, `:drag()`, `:pointer()`, `:finger()`, `:cut()`, `:gesture()`, `:wheel()`, `:hover()`, `:move()`, `:step()`, `:area()`, `:count()`, `:view()`, `:command()`, `:changed()`; `hotty.caps(body)`, `caps:merge(changed)`, `caps.cell_css`, `caps.features` and the other fields; `caps:has(feature)`, `:light()` |
 
 Where Lua differs:
 
@@ -90,7 +92,8 @@ Where Lua differs:
 - **A message's control** is a table of keys to values, and `msg.keys` lists
   the keys in the order they came.
 - **`link()`** returns two values (`href, url`). `drag()`, `hover()`,
-  `gesture()`, `wheel()`, `area()` and `view()` return tables; `view()`'s is
+  `move()`, `step()`, `gesture()`, `wheel()`, `area()` and `view()` return
+  tables; `view()`'s is
   `{ areas = { [id] = area }, at_end = bool }`, from the wire's `in` and
   `end`, which are keywords. `fields()` is a list of `{ name, value }` pairs,
   and `mods()` the modifier bits (`MOD_SHIFT` …), 0 when there are none.
@@ -102,6 +105,21 @@ Where Lua differs:
   `{ dx, dy, c, r, x, y, precise }`, each `nil` where the detail has no
   cell; `scale`, `angle`, `dx` and `dy` are floats, and an int there leaves
   the detail undecoded, as in a float field anywhere.
+- **A precise drag** (`path` beside `drag` in `data-on`) has `drag().points`,
+  a list of `{ x, y, ms }`, every move since the event before, oldest
+  first, `ms` counted from the `dragstart`; and a pen's `drag().pressure`,
+  a list of floats, one for each point. Each is `nil` where the detail has
+  none. A point that is not three ints, or an int in `pressure`, leaves the
+  detail undecoded. `move()` is `{ c, r, x, y, out = false }`, or
+  `{ out = true }` when the pointer left, and `step()` is `{ x, y }`, the
+  pointer's step on a `click`, `press`, `auxclick` or `contextmenu` of an
+  element with `data-steps`, `nil` where it has neither. `command().times`
+  is how many key presses a paced command stands for, 1 when absent.
+- **Acks** count by surface name, and the stream under `""`. `stamp` takes
+  and returns the bytes a program writes, a string; `ready()` returns the
+  `a=ready` commands due, stamped, or `""`. `ack_of` reads a message, a
+  control, a map of values or a list of `{ key, value }`, and `with_ack`
+  returns a new control, or a new list, with `ack` before `o` and `m`.
 - **`caps.cell_css`** is `{ w, h }` in CSS pixels, `nil` when the host said
   none. `reply.op` and an error's `op` are the index of the op at fault as the
   wire has it, from 0, `nil` when there is none.
@@ -166,6 +184,30 @@ Where Lua differs:
   and the body does not decode. An int further than 2^53 − 1 from 0 does
   not decode either. [`docs/plx.md`](docs/plx.md) has the contract.
 
+## Upgrading from 0.10
+
+- `VERSION` is `"0.11"` and `VERSIONS` is `{ "0.10", "0.11" }`. A 0.9
+  host is no longer one the SDK takes: the terminal is text.
+- Place a surface that drags, scrolls or types with `pace = true`. Its
+  frequent events (`drag`, `move`, `wheel`, `gesture`, `hover`, `caret`,
+  `view`, `fit`, `input`) are then paced by the program's answers, and
+  merged while it has not answered (SPEC §9.10). hotty.nvim and hotty.plx
+  answer for you: each command they send carries the surface's `ack`, and
+  a round no handler sent anything to gets an `a=ready` once its handlers
+  ran. A program that writes its own commands stamps them with
+  `hotty.acks` (`acks:read(ev)` as it reads, `acks:stamp(bytes)` as it
+  writes, `acks:ready()` where it sends nothing), or answers with
+  `hotty.ready(surface, { ack = n })`.
+- Ask for `path` beside `drag` where a stroke needs every point, and draw
+  through `ev:drag().points` (and a pen's `pressure`); ask for `move` where
+  the pointer's place matters between clicks (`EVENT_MOVE`, `ev:move()`).
+  A tap's or a right click's step on an element with `data-steps` is
+  `ev:step()`.
+- Do a command `ev:command().times` times: `hotty.edit(names, { pace =
+  true })` merges a held key's repeats.
+- A 0.10 host paces nothing and sends no `points`, `move`, `step` or
+  `times`; the SDK sends it no `ack` and no `a=ready` (`caps.v == "0.10"`).
+
 ## Upgrading from 0.9
 
 - `VERSION` is `"0.10"` and `VERSIONS` is `{ "0.9", "0.10" }`. An 0.8
@@ -223,7 +265,7 @@ last focused target to open its menu on those keys.
 Place the menu above the surface with a higher `z`, give it focus, and
 close it on `blur`, Escape or a pick. A `dragstart` without a button
 field reads as `BUTTON_PRIMARY`. Keep the button from `dragstart`
-for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/v0.10.0/SDK.md#47-context-menus)
+for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/v0.11.0/SDK.md#47-context-menus)
 
 ## Upgrading from 0.7
 
@@ -274,7 +316,7 @@ move together:
 - **Enter commits a text field, in a form or not.** Enter in an `input` the
   user changed sends `change`, and in a form `change` then `submit`. A
   program that read a lone field only on `blur` hears it on Enter too.
-- **The current versions are `"0.9"` and `"0.10"`**.
+- **The current versions are `"0.10"` and `"0.11"`**.
 
 ## Upgrading from 0.4
 
@@ -289,7 +331,7 @@ move together:
   `input`, and do not resend with the `rev` the detail names.
 - **`caret`** (`EVENT_CARET`) is a new event kind, and `input` carries `sel`
   for a field with `data-on~=caret`.
-- **The current versions are `"0.9"` and `"0.10"`**.
+- **The current versions are `"0.10"` and `"0.11"`**.
 
 ## Upgrading from 0.3
 
@@ -314,7 +356,7 @@ menus, and its tests' fake hosts move together:
   it types (`ctrl+key_w`, `ctrl+w`).
 - **`MOD_CONTROL` and `MOD_META`** are `MOD_CTRL` and `MOD_SUPER`, with the
   same bits.
-- **The current versions are `"0.9"` and `"0.10"`**.
+- **The current versions are `"0.10"` and `"0.11"`**.
 
 ## Upgrading from 0.2
 
@@ -443,8 +485,15 @@ session:surface("card", {
   the session sends is above the cells (it places no backdrop, SPEC §5.2),
   so a surface they would cover is hidden while they do (`occlude = false`
   turns that off).
-- **Flags.** A surface's `press`, `fit` and `hover` are sent with the
-  placement when they change, not with every one (SPEC §5.2).
+- **Flags.** A surface's `press`, `fit`, `hover` and `pace` are sent with
+  the placement when they change, not with every one (SPEC §5.2).
+- **Answers.** The terminal counts each event as it hands it on
+  (`term.acks`), and stamps every command it sends with the count of the
+  surface it names (SDK.md §4.9). Once a sequence's handlers ran, and the
+  layout pass they scheduled, `term:ready()` sends `a=ready` to each paced
+  surface they sent nothing to, so a surface with `pace = true` needs no
+  code of its own to answer. A document sent again after the host lost it
+  starts its count again; so does a new terminal.
 - **What the host loses** (`ENOENT` in answer to a placement) is sent again.
   A resize places every surface again: the TUI starts its redraw with an
   erase in display, which takes placements with it (SDK.md §4.3).
@@ -464,8 +513,8 @@ session:surface("card", {
 (gopher-lua v1.1.2, as plx embeds it, built with mise's Go):
 
 - the conformance vectors' SDK sections, `tests/vectors.lua`: wire, build,
-  encode, decode, scan, detect, keys, keymap and edit, every vector but
-  the few that require `graphemes`;
+  encode, decode, scan, detect, keys, keymap, edit and pace, every vector
+  but the few that require `graphemes`;
 - the unit tests, `tests/unit.lua`: what the vectors leave out;
 - hotty.plx's tests, `tests/plx.lua`, against a fake plx-script (a `ctx`
   with the primitives, and `plx.after` on a clock the test turns), and the
@@ -479,8 +528,9 @@ And under `nvim -l`, `tests/nvim/run.lua`: each test runs a Neovim in a
 pseudo-terminal, plays its terminal with a fake host
 (`tests/nvim/fakehost.lua`), drives it over RPC, and reads what the host
 was sent. The fake host also runs keyboard vectors, exercises pointer
-gestures by element ID, and does focus fixup for document changes. It
-has no CSS layout.
+gestures by element ID, does focus fixup for document changes, and paces
+a surface placed with `pace=1` with a window of one round. It has no CSS
+layout, and reads no `move` or `path` from `data-on`.
 `HOTTY_TEST=<part of a name>` runs some of them.
 
 CI (`.github/workflows/ci.yml`) runs `make check` on GitHub's hosted
