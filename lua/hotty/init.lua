@@ -1408,7 +1408,7 @@ function Message:event()
 		end
 	end
 	for _, k in ipairs(PAIRS) do
-		if d and d[k] and #d[k] ~= 2 then
+		if d and t[k] and d[k] and #d[k] ~= 2 then
 			d = nil
 		end
 	end

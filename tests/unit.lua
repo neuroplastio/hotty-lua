@@ -1632,6 +1632,7 @@ test("events: where and how fast, and where a release settles (SPEC §9.1, §9.8
 		eq(ev("dragend", mp.pack({ c = 1, r = 2, translation = bad })):drag(), nil, "no pair of floats")
 	end
 	eq(ev("drag", mp.pack({ c = 1, r = 2, translation = { f(1), f(2) } })):translation(), nil, "only a dragend")
+	eq(ev("click", mp.pack({ translation = 5, value = "v" })):value(), "v", "a field the kind does not carry")
 	local g =
 		ev("gestureend", mp.pack({ c = 1, r = 0, translation = { f(4), f(5) }, origin = { f(6), f(7) }, to = "2" }))
 	eq(xy(g:translation()), "4 5")
