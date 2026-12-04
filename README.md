@@ -5,17 +5,18 @@ HTML over the TTY. With it, a Lua program shows small HTML documents, called
 surfaces, on rectangles of cells, and hears what the user does in them. It
 is written for two places: Neovim plugins, and plx scripts.
 
-It speaks hotty 0.11 and 0.10. The query lists both versions lowest first
-(`v=0.10,0.11`), and `caps.v` is the one the host negotiated. A 0.9 host
+It speaks hotty 0.12 and 0.11. The query lists both versions lowest first
+(`v=0.11,0.12`), and `caps.v` is the one the host negotiated. A 0.10 host
 leads to the cells rendition. Replies, events, and deltas carry MessagePack
 bodies, and keys use myelin key names 0.1. See
-[Upgrading from 0.10](#upgrading-from-010), [from 0.9](#upgrading-from-09),
+[Upgrading from 0.11](#upgrading-from-011),
+[from 0.10](#upgrading-from-010), [from 0.9](#upgrading-from-09),
 [from 0.8](#upgrading-from-08),
 [from 0.7](#upgrading-from-07), [from 0.6](#upgrading-from-06),
 [from 0.5](#upgrading-from-05), [from 0.4](#upgrading-from-04),
 [from 0.3](#upgrading-from-03) and [from 0.2](#upgrading-from-02).
 
-0.11.x speaks hotty 0.11 and 0.10. The patch number belongs to this repository.
+0.12.x speaks hotty 0.12 and 0.11. The patch number belongs to this repository.
 The package is `hotty` on LuaRocks, for Lua 5.1 and
 LuaJIT:
 
@@ -24,9 +25,9 @@ luarocks install hotty
 ```
 
 `luarocks make` builds a checkout, from its rockspec
-(`hotty-0.11.0-1.rockspec`).
+(`hotty-0.12.0-1.rockspec`).
 
-It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.11.0/SDK.md)
+It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.12.0/SDK.md)
 in two layers:
 
 - `require("hotty")` is the **wire layer** (SDK.md §3): it builds commands,
@@ -79,10 +80,10 @@ an error.
 | names (§3.5) | `valid_name(s)`, `surface_name(s)` |
 | Decoder (§3.6) | `hotty.decoder()`, `:feed(seq)` (result, message), `.invalid` |
 | Scanner (§3.7) | `hotty.scanner({ da1 = true })`, `:feed(bytes)` (segments), `:flush()`, `:holding()`, `:in_sequence()`, `.invalid` |
-| Acks (§4.9) | `hotty.acks({ version = caps.v })`, `:read(event)`, `:stamp(bytes)`, `:ready()`, `:reset(surface)`, `:reset_stream()`, `:count(surface)`, `.version`; `ack_of(msg)`, `with_ack(control, n)` |
+| Acks (§4.9) | `hotty.acks()`, `:read(event)`, `:stamp(bytes)`, `:ready()`, `:reset(surface)`, `:reset_stream()`, `:count(surface)`; `ack_of(msg)`, `with_ack(control, n)` |
 | Detector (§3.8) | `hotty.speaks(v)`, `hotty.query_versions()`, `hotty.detector({ n = 1, late = false })`, `:start(now)`, `:da1(now)`, `:reply(r, now)`, `:tick(now)`, `:finish(now)`; `.state`, `.caps`, `.decided`, `.done`, `.deadline` |
 | keys (§3.10) | `parse_key(name)`, `read_key(platform, name)`, `decode_keys(input)`, `key_text(key)`, `parse_keymap(platform, value)`, `resolve(platform, reader, own, inner…)`, `platform_of(caps)`, `default_edit(mod)`, `keymap:binds(key)`, `keymap:lookup(key)`, `keymap:selects(key)`, `keymap:program(key)`, `keymap:prefix(key)`, `keymap:scroll(key)`, `keymap:format()`; `TERMINAL_KEYS`, `READERS`, `ACTIONS`, `MOVES`, `SCROLL_ACTIONS`, `INSERT` |
-| messages (§3.9) | `msg:reply()`, `msg:event()`, `msg:body()`; `reply:caps()`, `reply:err()`, `reply.op`, `reply.hit`; `event:value()`, `:checked()`, `:fields()`, `:mods()`, `:button()`, `:c()`, `:r()`, `:link()`, `:fit_rows()`, `:drag()`, `:pointer()`, `:finger()`, `:cut()`, `:gesture()`, `:wheel()`, `:hover()`, `:move()`, `:step()`, `:area()`, `:count()`, `:view()`, `:command()`, `:changed()`; `hotty.caps(body)`, `caps:merge(changed)`, `caps.cell_css`, `caps.features` and the other fields; `caps:has(feature)`, `:light()` |
+| messages (§3.9) | `msg:reply()`, `msg:event()`, `msg:body()`; `reply:caps()`, `reply:err()`, `reply.op`, `reply.hit`; `event:value()`, `:checked()`, `:fields()`, `:mods()`, `:button()`, `:c()`, `:r()`, `:link()`, `:fit_rows()`, `:drag()`, `:pointer()`, `:finger()`, `:cut()`, `:gesture()`, `:wheel()`, `:translation()`, `:velocity()`, `:origin()`, `:offset()`, `:to()`, `:hover()`, `:move()`, `:step()`, `:area()`, `:count()`, `:view()`, `:command()`, `:changed()`; `hotty.caps(body)`, `caps:merge(changed)`, `caps.cell_css`, `caps.features` and the other fields; `caps:has(feature)`, `:light()` |
 
 Where Lua differs:
 
@@ -101,10 +102,20 @@ Where Lua differs:
   has none; take a kind you do not know as `POINTER_MOUSE`. `finger()` is a
   touch's drag's finger, `nil` for the mouse's and 0 for the first finger,
   and `cut()` false unless something cut the drag short. `gesture()` is
-  `{ c, r, x, y, scale, angle, fingers }` and `wheel()` is
+  `{ c, r, x, y, scale, rotation, fingers }` and `wheel()` is
   `{ dx, dy, c, r, x, y, precise }`, each `nil` where the detail has no
-  cell; `scale`, `angle`, `dx` and `dy` are floats, and an int there leaves
-  the detail undecoded, as in a float field anywhere.
+  cell; `scale`, `rotation`, `dx` and `dy` are floats, and an int there
+  leaves the detail undecoded, as in a float field anywhere. A 0.11 host
+  names the turn `angle`, which `rotation` reads where the detail has no
+  `rotation`.
+- **Where and how fast** (SDK.md §3.9): `translation()`, `velocity()`,
+  `origin()` and `offset()` are each `{ x, y }` in CSS pixels (`velocity()`
+  per millisecond), `nil` where the detail has none, as from a 0.11 host;
+  `to()` is a string, `""` where absent. `translation()` is read on
+  `dragend`, `gestureend`, `wheelend` and `coastcancel`, `velocity()` on
+  `dragend`, `origin()` on `gestureend`, `offset()` on `wheel`, and `to()`
+  on `dragend`, `gestureend`, `wheelend` and `aim`. A pair that is not two
+  floats leaves the detail undecoded.
 - **A precise drag** (`path` beside `drag` in `data-on`) has `drag().points`,
   a list of `{ x, y, ms }`, every move since the event before, oldest
   first, `ms` counted from the `dragstart`; and a pen's `drag().pressure`,
@@ -183,6 +194,35 @@ Where Lua differs:
   SDK: `7.0` in an int field, `2` in a float one, or `[]` in a map one,
   and the body does not decode. An int further than 2^53 − 1 from 0 does
   not decode either. [`docs/plx.md`](docs/plx.md) has the contract.
+
+## Upgrading from 0.11
+
+What a caller changes (SDK.md Appendix K):
+
+- `VERSION` is `"0.12"` and `VERSIONS` is `{ "0.11", "0.12" }`. A 0.10
+  host is no longer one the SDK takes: the terminal is text. Every session
+  paces, so `hotty.acks()` takes no version and has no `.version`.
+- **`gesture().angle` is `gesture().rotation`.** A 0.12 host sends
+  `rotation`, a 0.11 host `angle`, and `rotation` reads either.
+- **The new event kinds** `wheelend` (`EVENT_WHEEL_END`), `coastcancel`
+  (`EVENT_COAST_CANCEL`) and `aim` (`EVENT_AIM`), and the feature
+  `feedback` (`FEATURE_FEEDBACK`): on a paced surface, a host with it moves
+  what is dragged, pinched or wheeled itself, as the document's
+  `data-release`, `data-wheel="move"`, `data-ink`, `data-zoom` and
+  `data-view-margin` say, until the program answers (SPEC §9.11). Ask for
+  `aim` beside `drag` in `data-on` to hear where a release would settle.
+- **Answer a `dragend`, `gestureend`, `wheelend` or `coastcancel`** with
+  the delta that puts the element where `ev:translation()` or `ev:to()`
+  says, or with nothing, which hotty.nvim and hotty.plx send as `a=ready`
+  and the host takes as "send it back". `ev:origin()` is where a
+  gesture's centre began, so a canvas commits a pan and a zoom with no
+  steps; `ev:offset()` is the wheel's pointer in the element it moves.
+- A 0.11 host has no `feedback`, sends none of the pairs, no `to` and none
+  of the new kinds, and sends `view` only once a scroll rests: follow a
+  drag with your own deltas, as on a host without `feedback`.
+- The test hosts speak 0.12 and 0.11, and list no `feedback`. A test that
+  expects a `dragend`'s detail exactly expects its `translation` and
+  `velocity` in a 0.12 session, and a `gestureend`'s `translation`.
 
 ## Upgrading from 0.10
 
@@ -265,7 +305,7 @@ last focused target to open its menu on those keys.
 Place the menu above the surface with a higher `z`, give it focus, and
 close it on `blur`, Escape or a pick. A `dragstart` without a button
 field reads as `BUTTON_PRIMARY`. Keep the button from `dragstart`
-for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/v0.11.0/SDK.md#47-context-menus)
+for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/v0.12.0/SDK.md#47-context-menus)
 
 ## Upgrading from 0.7
 
@@ -316,7 +356,7 @@ move together:
 - **Enter commits a text field, in a form or not.** Enter in an `input` the
   user changed sends `change`, and in a form `change` then `submit`. A
   program that read a lone field only on `blur` hears it on Enter too.
-- **The current versions are `"0.10"` and `"0.11"`**.
+- **The current versions are `"0.11"` and `"0.12"`**.
 
 ## Upgrading from 0.4
 
@@ -331,7 +371,7 @@ move together:
   `input`, and do not resend with the `rev` the detail names.
 - **`caret`** (`EVENT_CARET`) is a new event kind, and `input` carries `sel`
   for a field with `data-on~=caret`.
-- **The current versions are `"0.10"` and `"0.11"`**.
+- **The current versions are `"0.11"` and `"0.12"`**.
 
 ## Upgrading from 0.3
 
@@ -356,7 +396,7 @@ menus, and its tests' fake hosts move together:
   it types (`ctrl+key_w`, `ctrl+w`).
 - **`MOD_CONTROL` and `MOD_META`** are `MOD_CTRL` and `MOD_SUPER`, with the
   same bits.
-- **The current versions are `"0.10"` and `"0.11"`**.
+- **The current versions are `"0.11"` and `"0.12"`**.
 
 ## Upgrading from 0.2
 
@@ -530,7 +570,7 @@ pseudo-terminal, plays its terminal with a fake host
 was sent. The fake host also runs keyboard vectors, exercises pointer
 gestures by element ID, does focus fixup for document changes, and paces
 a surface placed with `pace=1` with a window of one round. It has no CSS
-layout, and reads no `move` or `path` from `data-on`.
+layout, reads no `move` or `path` from `data-on`, and has no `feedback`.
 `HOTTY_TEST=<part of a name>` runs some of them.
 
 CI (`.github/workflows/ci.yml`) runs `make check` on GitHub's hosted
