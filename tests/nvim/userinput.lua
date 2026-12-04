@@ -296,6 +296,46 @@ local function area_of(host, surface, node, at)
 	return at and at.area
 end
 
+-- The host's cell, in CSS pixels.
+local function cell_css(host)
+	return (host.caps and hotty.caps(host.caps) or {}).cell_css or { w = 9, h = 18 }
+end
+
+-- A pair of floats, across and down, as a detail carries it (SPEC §9.11).
+local function pair(x, y)
+	return mp.array({ mp.float(x), mp.float(y) })
+end
+
+--- A dragend's detail, with what a 0.12 session's carries (SPEC §9.1): the
+--- translation of the pointer from start, the press's cell, in CSS pixels,
+--- and its velocity, 0: the pointer goes from cell to cell at once, and is
+--- let go still. A 0.11 session's carries neither.
+function M.dragend(host, detail, start)
+	if host:version() ~= "0.11" then
+		local cell = cell_css(host)
+		detail.translation = pair((detail.c - start.c) * cell.w, (detail.r - start.r) * cell.h)
+		detail.velocity = pair(0, 0)
+	end
+	return detail
+end
+
+--- A gestureend's detail, with what a 0.12 session's carries (SPEC §9.8):
+--- the translation of the centre from the gesturestart's, and the origin,
+--- that centre in the element, from the middle of its cell, where the host
+--- knows the element's box.
+function M.gestureend(host, gesture, detail)
+	if host:version() == "0.11" then
+		return detail
+	end
+	local cell, start = cell_css(host), gesture.start
+	detail = vim.tbl_extend("force", {}, detail)
+	detail.translation = pair((detail.c - start.c) * cell.w, (detail.r - start.r) * cell.h)
+	if gesture.box then
+		detail.origin = pair((start.c + 0.5 - gesture.box.c) * cell.w, (start.r + 0.5 - gesture.box.r) * cell.h)
+	end
+	return detail
+end
+
 local function activate(host, surface, node, detail)
 	if (node.tag == "input" or node.tag == "button") and not doc.focusable(node) then
 		return ""
@@ -725,7 +765,12 @@ local function release_pointer(host, down, node, at)
 	local target = drag_target(node)
 	local out = ""
 	if down.moving then
-		out = host:event(surface, "dragend", doc.id(target), drag_cell(host, down, target, at))
+		out = host:event(
+			surface,
+			"dragend",
+			doc.id(target),
+			M.dragend(host, drag_cell(host, down, target, at), down.start)
+		)
 	end
 	local owner = down.owner
 	if not owner then
@@ -772,7 +817,7 @@ local function wheel(host, surface, state, node, at)
 	if not owner or not doc.id(owner) then
 		return nil
 	end
-	local cell = (host.caps and hotty.caps(host.caps) or {}).cell_css or { w = 9, h = 18 }
+	local cell = cell_css(host)
 	local by = at.by or { 0, 0 }
 	local detail = {
 		dx = mp.float(by[1] * cell.w),
@@ -877,7 +922,7 @@ function M.touch(host, surface, phase, target, label, at)
 		local t = drag_target(over)
 		local cell = drag_cell(host, down, t, at)
 		cell.finger = n
-		local out = host:event(f.surface, "dragend", doc.id(t), cell)
+		local out = host:event(f.surface, "dragend", doc.id(t), M.dragend(host, cell, f.start))
 		if over and drag_source(over, true) == f.drag then
 			local owner = click_target(over)
 			if owner then
@@ -917,7 +962,7 @@ function M.gesture(host, surface, phase, target, g)
 		y = g.y,
 		fingers = g.fingers or 2,
 		scale = g.scale and mp.float(g.scale),
-		angle = g.angle and mp.float(g.angle),
+		rotation = g.rotation and mp.float(g.rotation),
 	}
 	if phase == "start" then
 		local node = type(target) == "table" and target or doc.find(state.tree, target)
@@ -931,21 +976,21 @@ function M.gesture(host, surface, phase, target, g)
 		for n, f in pairs(host.fingers) do
 			if f.surface == surface and f.moving then
 				local last = f.last_cell
-				out = out
-					.. host:event(
-						surface,
-						"dragend",
-						nil,
-						{ c = last.c, r = last.r, x = last.x, y = last.y, finger = n, cut = true }
-					)
+				local detail = { c = last.c, r = last.r, x = last.x, y = last.y, finger = n, cut = true }
+				out = out .. host:event(surface, "dragend", nil, M.dragend(host, detail, f.start))
 				f.moving, f.drag = false, nil
 			end
 		end
-		detail.scale, detail.angle = nil, nil
+		detail.scale, detail.rotation = nil, nil
 		detail.mods = (g.mods or 0) ~= 0 and g.mods or nil
 		detail.pointer = kind
 		local id = doc.id(owner)
-		host.gestures[surface] = { target = id, last = vim.tbl_extend("force", detail, { mods = nil, pointer = nil }) }
+		host.gestures[surface] = {
+			target = id,
+			last = vim.tbl_extend("force", detail, { mods = nil, pointer = nil }),
+			start = { c = g.c, r = g.r },
+			box = area_of(host, surface, owner),
+		}
 		return out .. host:event(surface, "gesturestart", id, detail)
 	end
 	local current = host.gestures[surface]
@@ -953,11 +998,15 @@ function M.gesture(host, surface, phase, target, g)
 		return ""
 	end
 	detail.scale = detail.scale or mp.float(1)
-	detail.angle = detail.angle or mp.float(0)
+	detail.rotation = detail.rotation or mp.float(0)
+	if host:version() == "0.11" then
+		-- A 0.11 session names the turn angle (HOST.md §5).
+		detail.angle, detail.rotation = detail.rotation, nil
+	end
 	current.last = detail
 	if phase == "end" then
 		host.gestures[surface] = nil
-		return host:event(surface, "gestureend", current.target, detail)
+		return host:event(surface, "gestureend", current.target, M.gestureend(host, current, detail))
 	end
 	return host:event(surface, "gesture", current.target, detail)
 end

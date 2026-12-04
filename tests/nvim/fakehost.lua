@@ -7,15 +7,18 @@
 --     ESC 7 / ESC 8, so it knows where each placement lands, and an erase in
 --     display (ED 2 or 3) drops every placement, as hottyterm does;
 --   - the host (when native): the query, answered in the highest version it
---     shares with the query (versions, "0.11" and "0.10"; version names one) or
+--     shares with the query (versions, "0.12" and "0.11"; version names one) or
 --     with EVERSION, and every command, kept as
 --     surfaces and placements, with replies as SPEC §3.6 has them. It lays
 --     nothing out: r=auto gets auto_rows. Until a query answers, it speaks
 --     the newest of its versions. A surface placed with pace=1 is paced as
 --     SPEC §9.10 has it, with a window of one round: a round is the events
---     one input or one command makes. A 0.10 session paces nothing: pace and
---     ack are ignored, and a=ready is EINVAL (HOST.md §5). It reads no move
---     and no path from data-on, and puts no steps on clicks, in either;
+--     one input or one command makes. It reads no move and no path from
+--     data-on, and puts no steps on clicks. It has no feedback (SPEC §9.11):
+--     it shows nothing of a drag, and sends no wheelend, coastcancel or aim.
+--     A 0.12 session's dragend carries its translation and velocity, and its
+--     gestureend its translation and origin; a 0.11 session's carry none,
+--     and its gestures name their rotation angle (HOST.md §5);
 --   - not a host, a multiplexer's pane with no terminal attached: it holds a
 --     query that asks for a late answer (SPEC §4), until another query takes
 --     its place, and become_host answers it as the host does.
@@ -54,7 +57,7 @@ function M.new(opts)
 		native = opts.native ~= false,
 		lenient = opts.lenient == true,
 		-- the versions it speaks, highest first; the session's is the one it answered
-		versions = opts.version and { opts.version } or opts.versions or { "0.11", "0.10" },
+		versions = opts.version and { opts.version } or opts.versions or { "0.12", "0.11" },
 		session = nil,
 		caps = opts.caps,
 		platform = opts.platform,
@@ -185,12 +188,9 @@ function Host:cancel_pointer(surface, report)
 	self.pointer_button = nil
 	if report and down.moving then
 		local last = down.last_cell or down.start
-		return self:event(
-			surface,
-			"dragend",
-			nil,
-			{ c = last.c, r = last.r, mods = last.mods, x = last.x, y = last.y, cut = true }
-		) .. self:cancel_touches(surface, report)
+		local detail = { c = last.c, r = last.r, mods = last.mods, x = last.x, y = last.y, cut = true }
+		return self:event(surface, "dragend", nil, input.dragend(self, detail, down.start))
+			.. self:cancel_touches(surface, report)
 	end
 	return self:cancel_touches(surface, report)
 end
@@ -204,15 +204,20 @@ function Host:cancel_touches(surface, report)
 			self.fingers[n] = nil
 			if report and f.moving then
 				local last = f.last_cell
-				out[#out + 1] = self:event(surface, "dragend", nil, {
-					c = last.c,
-					r = last.r,
-					mods = last.mods,
-					x = last.x,
-					y = last.y,
-					finger = n,
-					cut = true,
-				})
+				out[#out + 1] = self:event(
+					surface,
+					"dragend",
+					nil,
+					input.dragend(self, {
+						c = last.c,
+						r = last.r,
+						mods = last.mods,
+						x = last.x,
+						y = last.y,
+						finger = n,
+						cut = true,
+					}, f.start)
+				)
 			end
 		end
 	end
@@ -220,7 +225,7 @@ function Host:cancel_touches(surface, report)
 	if g then
 		self.gestures[surface] = nil
 		if report then
-			out[#out + 1] = self:event(surface, "gestureend", g.target, g.last)
+			out[#out + 1] = self:event(surface, "gestureend", g.target, input.gestureend(self, g, g.last))
 		end
 	end
 	return table.concat(out)
@@ -276,6 +281,7 @@ local HELD = {
 	view = true,
 	fit = true,
 	input = true,
+	aim = true,
 }
 
 -- An event as the host writes it; detail is a table, written as msgpack.
@@ -383,7 +389,7 @@ end
 
 function Host:command(m)
 	local c = m.control
-	if c.a == "q" or not self.native or self:version() == "0.10" or c.ack == nil then
+	if c.a == "q" or not self.native or c.ack == nil then
 		return self:apply(m)
 	end
 	-- An ack that is no whole number is EINVAL, and the command is not applied.
@@ -477,12 +483,10 @@ function Host:apply(m)
 		end
 		p.z, p.C = z, c.C == "1"
 		-- p, f, v and pace are the surface's: 1 on, 0 off, held; any other
-		-- value is as if absent. A 0.10 session has no pace.
+		-- value is as if absent.
 		local fl = self.flags[s]
 		for key, field in pairs({ p = "press", f = "fit", v = "hover", pace = "pace" }) do
-			if key == "pace" and self:version() == "0.10" then
-				fl[field] = nil
-			elseif c[key] == "1" then
+			if c[key] == "1" then
 				fl[field] = true
 			elseif c[key] == "0" then
 				fl[field] = false
@@ -587,7 +591,7 @@ function Host:apply(m)
 			self.docs, self.placements, self.flags, self.pacing, self.holding = {}, {}, {}, {}, {}
 		end
 		return self:answer(m)
-	elseif c.a == "ready" and self:version() ~= "0.10" then
+	elseif c.a == "ready" then
 		-- It answers by its ack, and changes nothing (SPEC §9.10).
 		if s and not self.docs[s] then
 			return self:answer(m, "ENOENT")
@@ -759,7 +763,7 @@ end
 
 --- Play a gesture on an element with gesture in its data-on (SPEC §9.8):
 --- phase "start", "change" or "end", and g the detail's fields, { c, r,
---- x, y, scale, angle, fingers, mods, pointer }. Its start cuts every
+--- x, y, scale, rotation, fingers, mods, pointer }. Its start cuts every
 --- finger's drag on the surface short.
 function Host:gesture(surface, phase, target, g)
 	self.batch = self.batch + 1

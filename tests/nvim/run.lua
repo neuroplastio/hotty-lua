@@ -192,7 +192,7 @@ test("a host: detected native, with its capabilities", function(spawn)
 		return t.lua("return T.mode") == "native"
 	end, "native")
 	eq(t.lua("return T.host"), "fake")
-	eq(t.lua("return T.term.caps.v"), "0.11")
+	eq(t.lua("return T.term.caps.v"), "0.12")
 	eq(t.host.queries, 1)
 	eq(t.host.problems, {})
 	return t
@@ -232,7 +232,7 @@ test(
 		wait(function()
 			return t.host.placements["t-card"] ~= nil
 		end, "the card's placement")
-		eq(t.lua("return T.term.caps.v"), "0.11")
+		eq(t.lua("return T.term.caps.v"), "0.12")
 		eq(t.host.queries, 1)
 		eq(t.host.problems, {})
 		return t
@@ -342,6 +342,9 @@ local function typed(v, kind, want, kinds)
 	return true
 end
 
+-- Each event host_messages returns, to the message it came in.
+local event_messages = setmetatable({}, { __mode = "k" })
+
 local function host_messages(out)
 	local hotty = require("hotty")
 	local scanner, decoder = hotty.scanner(), hotty.decoder()
@@ -353,6 +356,7 @@ local function host_messages(out)
 			if message.control.a == "ev" then
 				local c = message.control
 				events[#events + 1] = { e = c.e, s = c.s, t = c.t, detail = message:body() }
+				event_messages[events[#events]] = message
 			else
 				replies[#replies + 1] = message
 			end
@@ -387,7 +391,45 @@ local function near(got, want)
 	return type(got) == "number" and math.abs(got - want) <= math.max(0.01, math.abs(want) * 0.01)
 end
 
-local FLOATS = { dx = CELL_W, dy = CELL_H, scale = 1, angle = 1 }
+local FLOATS = { dx = CELL_W, dy = CELL_H, scale = 1, rotation = 1 }
+
+-- The pairs of a detail (conformance/README.md, Where and how fast), each
+-- with the units the vectors write it in: translation, origin and offset in
+-- cells, velocity as it is.
+local PAIRS = {
+	translation = { CELL_W, CELL_H },
+	velocity = { 1, 1 },
+	origin = { CELL_W, CELL_H },
+	offset = { CELL_W, CELL_H },
+}
+
+-- Checks a detail's pairs against the vector's, and drops them from both:
+-- null is none, one the vector leaves out need only be two floats, and one
+-- it writes matches within a CSS pixel.
+local function check_pairs(got, want, ev, what)
+	for k, unit in pairs(PAIRS) do
+		local g, w = got[k], want[k]
+		if w == vim.NIL then
+			eq(g, nil, what .. ": event detail " .. k)
+		elseif w == nil then
+			if g ~= nil then
+				eq(ev[k](ev) ~= nil, true, what .. ": event detail " .. k .. " is two floats")
+			end
+		else
+			local p = ev[k](ev)
+			eq(p ~= nil, true, what .. ": event detail " .. k .. " is two floats")
+			for i, axis in ipairs({ "x", "y" }) do
+				local tol = k == "velocity" and 0.01 or 1
+				eq(
+					math.abs(p[axis] - w[i] * unit[i]) <= tol,
+					true,
+					what .. ": event detail " .. k .. " " .. vim.inspect(g) .. ", want " .. vim.inspect(w)
+				)
+			end
+		end
+		got[k], want[k] = nil, nil
+	end
+end
 
 local function check_events(events, expected, what)
 	eq(#events, #expected, what .. ": number of events")
@@ -398,21 +440,24 @@ local function check_events(events, expected, what)
 		eq(event.t, want.t ~= vim.NIL and want.t or nil, what .. ": event target")
 		if want.detail ~= nil then
 			local detail = want.detail ~= vim.NIL and want.detail or nil
-			if detail and event.detail then
+			local got = event.detail
+			if detail and got then
 				detail = vim.tbl_extend("force", {}, detail)
+				got = vim.tbl_extend("force", {}, got)
+				check_pairs(got, detail, event_messages[event]:event(), what)
 				for k, unit in pairs(FLOATS) do
 					if detail[k] ~= nil then
 						local w = detail[k] * ((k == "dx" or k == "dy") and unit or 1)
 						eq(
-							near(event.detail[k], w),
+							near(got[k], w),
 							true,
-							what .. ": event detail " .. k .. " " .. tostring(event.detail[k]) .. ", want " .. w
+							what .. ": event detail " .. k .. " " .. tostring(got[k]) .. ", want " .. w
 						)
-						detail[k] = event.detail[k]
+						detail[k] = got[k]
 					end
 				end
 			end
-			eq(event.detail, detail, what .. ": event detail")
+			eq(got, detail, what .. ": event detail")
 		end
 	end
 end
@@ -471,7 +516,7 @@ local function check_inspect(host, step, what)
 end
 
 local pointerfixtures = require("pointerfixtures")
-local HOST_REQUIRES = { ["speaks-0.10"] = true, ["menu-key"] = true }
+local HOST_REQUIRES = { ["speaks-0.11"] = true, ["menu-key"] = true }
 
 test("the fake host runs protocol vectors with explicit pointer fixtures", function()
 	local hotty = require("hotty")
@@ -569,7 +614,7 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 		<a id=link href="next" data-on="aux">Next</a>
 	]]
 	local secondary, middle = hotty.BUTTON_SECONDARY, hotty.BUTTON_MIDDLE
-	for _, version in ipairs({ "0.10", "0.11" }) do
+	for _, version in ipairs({ "0.11", "0.12" }) do
 		local host = fakehost.new({ version = version })
 		host:feed(hotty.query())
 		host:feed(hotty.doc("card", html))
@@ -613,8 +658,12 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 			{ e = "dragstart", s = "card", t = "aux", detail = { button = middle, c = 2, r = 0, pointer = kind } },
 			{ e = "drag", s = "card", t = "outer", detail = { c = 5, r = 1 } },
 		})
+		local ended = { c = 2, r = 0 }
+		if version == "0.12" then
+			ended.translation, ended.velocity = { 0, 0 }, { 0, 0 }
+		end
 		eq(pointer("up", "aux", middle), {
-			{ e = "dragend", s = "card", t = "aux", detail = { c = 2, r = 0 } },
+			{ e = "dragend", s = "card", t = "aux", detail = ended },
 		})
 		local used, out = host:key("shift+f10")
 		eq(used, true)
@@ -625,7 +674,18 @@ end)
 
 test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (SDK.md §4.4)", function()
 	local hotty = require("hotty")
-	for _, version in ipairs({ "0.11", "0.10" }) do
+	for _, version in ipairs({ "0.12", "0.11" }) do
+		local new = version == "0.12"
+		-- A 0.12 session's dragend says how far and how fast, its gestureend
+		-- how far the centre moved; a 0.11 session's gesture names its
+		-- rotation angle.
+		local function ended(detail, tr)
+			if new then
+				detail.translation, detail.velocity = tr, { 0, 0 }
+			end
+			return detail
+		end
+		local turn = new and "rotation" or "angle"
 		local host = fakehost.new({ version = version })
 		host:feed(hotty.query())
 		host:feed(hotty.doc(
@@ -670,7 +730,7 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 			{ e = "drag", s = "board", t = "fa", detail = { c = 2, r = 1, finger = 1 } },
 		})
 		eq(touch("up", "fa", "right", 2, 1), {
-			{ e = "dragend", s = "board", t = "fa", detail = { c = 2, r = 1, finger = 1 } },
+			{ e = "dragend", s = "board", t = "fa", detail = ended({ c = 2, r = 1, finger = 1 }, { -54, 18 }) },
 		})
 		eq(touch("down", "ok", "tap", 12, 0), {}, "the free number")
 		eq(touch("up", "ok", "tap", 12, 0), {
@@ -678,7 +738,7 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 		})
 		local gesture = events(host:gesture("board", "start", "fa", { c = 3, r = 0, fingers = 2 }))
 		eq(gesture, {
-			{ e = "dragend", s = "board", detail = { c = 5, r = 0, finger = 0, cut = true } },
+			{ e = "dragend", s = "board", detail = ended({ c = 5, r = 0, finger = 0, cut = true }, { 36, 0 }) },
 			{
 				e = "gesturestart",
 				s = "board",
@@ -686,21 +746,20 @@ test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (S
 				detail = { c = 3, r = 0, fingers = 2, pointer = "touch" },
 			},
 		}, "it takes over the drag")
-		eq(events(host:gesture("board", "change", nil, { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 })), {
+		eq(events(host:gesture("board", "change", nil, { c = 4, r = 0, fingers = 2, scale = 1.5, rotation = -10 })), {
 			{
 				e = "gesture",
 				s = "board",
 				t = "map",
-				detail = { c = 4, r = 0, fingers = 2, scale = 1.5, angle = -10 },
+				detail = { c = 4, r = 0, fingers = 2, scale = 1.5, [turn] = -10 },
 			},
 		})
+		local gestureend = { c = 4, r = 0, fingers = 2, scale = 2, [turn] = 0 }
+		if new then
+			gestureend.translation = { 9, 0 }
+		end
 		eq(events(host:gesture("board", "end", nil, { c = 4, r = 0, fingers = 2, scale = 2 })), {
-			{
-				e = "gestureend",
-				s = "board",
-				t = "map",
-				detail = { c = 4, r = 0, fingers = 2, scale = 2, angle = 0 },
-			},
+			{ e = "gestureend", s = "board", t = "map", detail = gestureend },
 		})
 		local out, used =
 			host:pointer("board", "wheel", "fb", nil, { c = 6, r = 1, by = { 0, -1 }, mods = hotty.MOD_CTRL })
@@ -777,7 +836,12 @@ test("primary drag starts before focus changes and clicks its named source on re
 	})
 	local child = require("document").find(host.docs.card.tree, "child").children[1]
 	eq(pointer("up", child), {
-		{ e = "dragend", s = "card", t = "drag", detail = { c = 1, r = 1 } },
+		{
+			e = "dragend",
+			s = "card",
+			t = "drag",
+			detail = { c = 1, r = 1, translation = { 0, 0 }, velocity = { 0, 0 } },
+		},
 		{ e = "click", s = "card", t = "drag", detail = { pointer = "mouse" } },
 	})
 	eq(pointer("down", child), {
@@ -970,15 +1034,15 @@ test("the host answers in the highest version a query shares, EVERSION when none
 		return r.code .. " " .. r.detail
 	end
 	local host = fakehost.new()
-	eq(answer(host, "0.10,0.11"), "0.11")
-	eq(host.session, "0.11")
-	eq(answer(host, "0.11,0.10"), "0.11", "compared as numbers, in any order")
-	eq(answer(host, "0.10"), "0.10")
-	eq(host.session, "0.10", "the negotiated 0.10 session")
+	eq(answer(host, "0.11,0.12"), "0.12")
+	eq(host.session, "0.12")
+	eq(answer(host, "0.12,0.11"), "0.12", "in any order")
 	eq(answer(host, "0.11"), "0.11")
-	eq(answer(host, "0.9"), "EVERSION 0.11,0.10")
-	eq(answer(fakehost.new({ version = "0.11" }), "0.10"), "EVERSION 0.11")
-	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.10,0.11\27\\\27[c")
+	eq(host.session, "0.11", "the negotiated 0.11 session")
+	eq(answer(host, "0.12"), "0.12")
+	eq(answer(host, "0.10"), "EVERSION 0.12,0.11")
+	eq(answer(fakehost.new({ version = "0.12" }), "0.11"), "EVERSION 0.12")
+	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.11,0.12\27\\\27[c")
 end)
 
 test("a full reset ends the fake host session, including a split ESC c", function()
@@ -988,7 +1052,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		host:feed(hotty.query())
 		host:feed(hotty.doc("old", "<p>old</p>", { q = 2 }))
 		host:feed(hotty.place("old", { cols = 10, rows = 1 }, { q = 2 }))
-		eq(host.session, "0.11")
+		eq(host.session, "0.12")
 		if split then
 			host:feed("\27")
 			host:feed("c")
@@ -1000,7 +1064,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		eq(host.placements, {})
 		eq(host.flags, {})
 		host:feed(hotty.query())
-		eq(host.session, "0.11")
+		eq(host.session, "0.12")
 	end
 end)
 
