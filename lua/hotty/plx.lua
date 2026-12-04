@@ -135,7 +135,7 @@ function Session:host(raw)
 	self:forget()
 	self.mode, self.caps = caps and hotty.NATIVE or hotty.TEXT, caps
 	-- A new host has none of the surfaces, and counts from 0 (SPEC §9.10).
-	self.acks = hotty.acks({ version = caps and caps.v })
+	self.acks = hotty.acks()
 	self.pointer = hotty.POINTER_MOUSE
 	self.limit = self.max_surfaces
 	if caps and caps.limits.surfaces then
@@ -411,7 +411,7 @@ end
 ---   pace        pace its frequent events by the script's answers (SPEC
 ---               §9.10): the session answers each event once its handlers
 ---               ran, so a script that drags or scrolls a surface says it
----               and does nothing more; a 0.10 host ignores it
+---               and does nothing more
 ---   keep        hide it rather than delete it when it is out of view
 ---   detached    send the document detached: the surface reports nothing
 ---   scroll      the axes along which the document scrolls in its cells, a

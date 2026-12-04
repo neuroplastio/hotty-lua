@@ -283,12 +283,9 @@ function Term:after_detector()
 	end
 end
 
--- An answer to the query: the session speaks its version, and the
--- terminal's stream counts from here (SPEC §9.10).
+-- An answer to the query: the terminal's stream counts from here (SPEC
+-- §9.10).
 function Term:answered()
-	if self.caps then
-		self.acks.version = self.caps.v
-	end
 	self.acks:reset_stream()
 end
 
@@ -579,7 +576,7 @@ end
 ---   pace        pace its frequent events by the plugin's answers (SPEC
 ---               §9.10): the session answers each round once its events
 ---               are handled, so a plugin that drags or scrolls a surface
----               says it and does nothing more; a 0.10 host ignores it
+---               says it and does nothing more
 ---   keep        hide it rather than delete it when it is out of view
 ---   detached    send the document detached: the surface reports nothing
 ---   scroll      the axes along which the document scrolls in its cells, a

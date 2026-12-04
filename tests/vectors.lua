@@ -404,6 +404,11 @@ local function drag_view(d)
 	return { c = d.c, r = d.r, x = d.x, y = d.y, tx = d.tx, ty = d.ty, points = points, pressure = d.pressure }
 end
 
+-- A pair as the vectors write it, a list of x and y; nil for none.
+local function pair_view(p)
+	return p and { p.x, p.y } or nil
+end
+
 local function event_view(e)
 	local cmd = e:command()
 	local href, url = e:link()
@@ -434,6 +439,11 @@ local function event_view(e)
 		cut = e:cut(),
 		gesture = e:gesture(),
 		wheel = e:wheel(),
+		translation = pair_view(e:translation()),
+		velocity = pair_view(e:velocity()),
+		origin = pair_view(e:origin()),
+		offset = pair_view(e:offset()),
+		to = e:to(),
 		command = cmd and {
 			name = cmd.name,
 			key = cmd.key,
@@ -698,7 +708,7 @@ end
 -- pace ------------------------------------------------------------------------
 
 local function run_pace(v)
-	local acks = hotty.acks({ version = not absent(v.v) and v.v or hotty.VERSION })
+	local acks = hotty.acks()
 	local dec = hotty.decoder()
 	for i, op in ipairs(v.ops) do
 		if op.read then

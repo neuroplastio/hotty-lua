@@ -1250,8 +1250,8 @@ test("doc's scroll: the axes as given; nil and 0 send no key", function()
 end)
 
 test("query: the SDK's version, and late after it", function()
-	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.10,0.11\27\\\27[c")
-	eq(hotty.query(3, { late = true }), "\27]7279;a=q:n=3:v=0.10,0.11:late=1\27\\\27[c")
+	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.11,0.12\27\\\27[c")
+	eq(hotty.query(3, { late = true }), "\27]7279;a=q:n=3:v=0.11,0.12:late=1\27\\\27[c")
 	eq(hotty.withdraw_late(), "\27]7279;a=q:q=2\27\\", "no version")
 	local last = hotty.CODES[#hotty.CODES]
 	eq(last, hotty.EVERSION)
@@ -1580,13 +1580,20 @@ test("events: the kind of pointer, a drag's finger and cut, gestures and the whe
 	eq(ev("drag", mp.pack({ c = 1, r = 2, cut = true })):cut(), false, "only a dragend")
 	local g = ev("gesturestart", mp.pack({ c = 4, r = 1, fingers = 2, mods = 4, pointer = "touch" }))
 	eq(g:gesture().scale, 1)
-	eq(g:gesture().angle, 0)
+	eq(g:gesture().rotation, 0)
 	eq(g:gesture().fingers, 2)
 	eq(g:mods(), 4)
 	eq(g:pointer(), "touch")
-	g = ev("gesture", mp.pack({ c = 4, r = 1, fingers = 3, scale = mp.float(1.5), angle = mp.float(-90), x = 2 }))
+	g = ev("gesture", mp.pack({ c = 4, r = 1, fingers = 3, scale = mp.float(1.5), rotation = mp.float(-90), x = 2 }))
 	eq(g:gesture().scale, 1.5)
-	eq(g:gesture().angle, -90)
+	eq(g:gesture().rotation, -90)
+	eq(g:gesture().angle, nil, "rotation only")
+	eq(ev("gesture", mp.pack({ c = 4, r = 1, angle = mp.float(30) })):gesture().rotation, 30, "a 0.11 host's angle")
+	eq(
+		ev("gesture", mp.pack({ c = 4, r = 1, angle = mp.float(30), rotation = mp.float(45) })):gesture().rotation,
+		45,
+		"rotation wins"
+	)
 	eq(g:gesture().x, 2)
 	eq(g:gesture().y, nil)
 	eq(g:mods(), 0, "a gesture carries none")
@@ -1601,6 +1608,45 @@ test("events: the kind of pointer, a drag's finger and cut, gestures and the whe
 	local _, m = hotty.decoder():feed(hotty.encode({ { "a", "ev" }, { "e", "pointer" } }, mp.pack({ pointer = "pen" })))
 	eq(m:event():pointer(), hotty.POINTER_PEN)
 	eq(m:event().surface, nil, "the terminal's")
+end)
+
+test("events: where and how fast, and where a release settles (SPEC §9.1, §9.8, §9.11)", function()
+	eq(hotty.EVENT_WHEEL_END .. " " .. hotty.EVENT_COAST_CANCEL .. " " .. hotty.EVENT_AIM, "wheelend coastcancel aim")
+	local f = mp.float
+	local function xy(p)
+		return p and (p.x .. " " .. p.y)
+	end
+	local d = ev(
+		"dragend",
+		mp.pack({ c = 1, r = 2, translation = { f(12.5), f(-3) }, velocity = { f(0), f(0) }, to = "left" })
+	)
+	eq(xy(d:translation()), "12.5 -3")
+	eq(xy(d:velocity()), "0 0")
+	eq(d:to(), "left")
+	eq(d:origin(), nil, "a gestureend's")
+	eq(d:drag().c, 1)
+	d = ev("dragend", mp.pack({ c = 1, r = 2 }))
+	eq(d:translation(), nil, "a 0.11 host's")
+	eq(d:to(), "", "none")
+	for _, bad in ipairs({ { f(1), 2 }, { f(1) }, { f(1), f(2), f(3) }, mp.array({}) }) do
+		eq(ev("dragend", mp.pack({ c = 1, r = 2, translation = bad })):drag(), nil, "no pair of floats")
+	end
+	eq(ev("drag", mp.pack({ c = 1, r = 2, translation = { f(1), f(2) } })):translation(), nil, "only a dragend")
+	local g =
+		ev("gestureend", mp.pack({ c = 1, r = 0, translation = { f(4), f(5) }, origin = { f(6), f(7) }, to = "2" }))
+	eq(xy(g:translation()), "4 5")
+	eq(xy(g:origin()), "6 7")
+	eq(g:to(), "2")
+	eq(ev("gestureend", mp.pack({ c = 1, r = 0, origin = { 6, f(7) } })):gesture(), nil, "an int in a pair")
+	local w = ev("wheel", mp.pack({ dy = f(4), c = 3, r = 0, offset = { f(10), f(20) } }))
+	eq(xy(w:offset()), "10 20")
+	w = ev("wheelend", mp.pack({ translation = { f(0), f(-80) }, to = "down" }))
+	eq(xy(w:translation()), "0 -80")
+	eq(w:to(), "down")
+	eq(xy(ev("coastcancel", mp.pack({ translation = { f(30), f(0) } })):translation()), "30 0")
+	eq(ev("coastcancel", mp.pack({ to = "left" })):to(), "", "a coast settles nowhere")
+	eq(ev("aim", mp.pack({ to = "back" })):to(), "back")
+	eq(ev("aim", mp.pack({ to = 1 })):to(), "", "no string")
 end)
 
 test(
@@ -1711,32 +1757,31 @@ test(
 		acks:stamp(hotty.place("x", { cols = 4, rows = 1, pace = false }))
 		read("x", "drag")
 		eq(acks:ready(), "", "pace=0")
-		acks.version = "0.10"
-		eq(acks:stamp(hotty.ready("x")), hotty.ready("x"), "a 0.10 session")
-		eq(acks:ready(), "")
 	end
 )
 
 test("features: named, and asked with has", function()
-	eq(table.concat(hotty.FEATURES, " "), "passthrough hover count menu backdrop")
+	eq(table.concat(hotty.FEATURES, " "), "passthrough hover count menu backdrop feedback")
+	eq(hotty.FEATURE_FEEDBACK, "feedback")
 	eq(hotty.FEATURE_MENU, "menu")
 	eq(hotty.FEATURE_BACKDROP, "backdrop")
 	local c = hotty.caps(mp.pack({ v = hotty.VERSION, features = { "hover", "backdrop" } }))
 	eq(c:has(hotty.FEATURE_BACKDROP), true)
 	eq(hotty.caps(mp.pack({ v = hotty.VERSION, features = { "hover" } })):has(hotty.FEATURE_BACKDROP), false)
 	eq(hotty.MENU_DEPTH, 8)
-	eq(hotty.VERSION, "0.11")
-	eq(table.concat(hotty.VERSIONS, " "), "0.10 0.11", "lowest first")
-	eq(hotty.query_versions(), "0.10,0.11", "the query lists them lowest first")
-	eq(hotty.speaks("0.10") and hotty.speaks("0.11"), true)
+	eq(hotty.VERSION, "0.12")
+	eq(table.concat(hotty.VERSIONS, " "), "0.11 0.12", "lowest first")
+	eq(hotty.query_versions(), "0.11,0.12", "the query lists them lowest first")
+	eq(hotty.speaks("0.11") and hotty.speaks("0.12"), true)
 	eq(
-		hotty.speaks("0.9")
+		hotty.speaks("0.10")
+			or hotty.speaks("0.9")
 			or hotty.speaks("0.8")
 			or hotty.speaks("0.1")
 			or hotty.speaks("0.10.0")
 			or hotty.speaks("0.5")
 			or hotty.speaks("99.0")
-			or hotty.speaks("0.10,0.11")
+			or hotty.speaks("0.11,0.12")
 			or hotty.speaks(nil),
 		false
 	)
@@ -1974,14 +2019,14 @@ test("detector: a reply to the query is a host only in the SDK's version", funct
 		eq(d.caps, nil)
 		eq(d.deadline, 310)
 	end
-	for _, v in ipairs({ "0.10", "0.11" }) do
+	for _, v in ipairs({ "0.11", "0.12" }) do
 		local d = hotty.detector()
 		d:start(0)
 		eq(d:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = v })), 10), true)
 		eq(d.state, hotty.NATIVE, "a " .. v .. " host")
 		eq(d.caps.v, v, "caps.v is the version met")
 	end
-	for _, v in ipairs({ "99.0", "0.9" }) do
+	for _, v in ipairs({ "99.0", "0.10", "0.9" }) do
 		local other = hotty.detector()
 		other:start(0)
 		other:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = v })), 10)
@@ -1991,9 +2036,9 @@ test("detector: a reply to the query is a host only in the SDK's version", funct
 	local d = hotty.detector({ late = true })
 	d:start(0)
 	d:reply(reply({ { "a", "err" }, { "n", "1" }, { "re", "q" } }), 10)
-	eq(d:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = "0.10" })), 20), true)
+	eq(d:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = "0.11" })), 20), true)
 	eq(d.state, hotty.NATIVE, "with late, a host after the error")
-	eq(d.caps.v, "0.10")
+	eq(d.caps.v, "0.11")
 end)
 
 -- keys, field -------------------------------------------------------------------

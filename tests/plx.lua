@@ -50,7 +50,7 @@ end
 -- plx's query, msgpack.
 local function caps(surfaces)
 	return mp.pack({
-		v = "0.11",
+		v = "0.12",
 		features = { "hover" },
 		cellcss = { w = mp.float(9), h = mp.float(18) },
 		scheme = "dark",
@@ -97,7 +97,7 @@ local function new_ctx(raw, cols, rows)
 		if not self.raw then
 			return nil
 		end
-		return { v = "0.11", host = "fake", scheme = "dark", dark = true, raw = self.raw }
+		return { v = "0.12", host = "fake", scheme = "dark", dark = true, raw = self.raw }
 	end
 	function ctx:hotty_send(s)
 		if not self.raw then
@@ -229,7 +229,7 @@ test("capabilities that do not decode, or name another version or none: text", f
 end)
 
 test("a host of either version it speaks is a host, and caps.v says which", function()
-	for _, v in ipairs({ "0.10", "0.11" }) do
+	for _, v in ipairs({ "0.11", "0.12" }) do
 		local s = setup({ raw = mp.pack({ v = v, cellcss = { w = mp.float(9), h = mp.float(18) } }) })
 		eq(s.mode, hotty.NATIVE, v)
 		eq(s.caps.v, v)
@@ -583,13 +583,13 @@ test(
 		eq(actions(cmds), "doc card, place card")
 		eq(cmds[1].control.ack, "0")
 		eq(cmds[2].control.pace, "1")
-		-- A 0.10 host: nothing stamped, no answers.
-		s:hotty_caps(ctx, mp.pack({ v = "0.10", cellcss = { w = mp.float(9), h = mp.float(18) } }))
+		-- A 0.11 host paces as a 0.12 one does.
+		s:hotty_caps(ctx, mp.pack({ v = "0.11", cellcss = { w = mp.float(9), h = mp.float(18) } }))
 		cmds = sent(ctx)
 		eq(actions(cmds), "doc card, place card")
-		eq(cmds[1].control.ack, nil)
+		eq(cmds[1].control.ack, "0")
 		s:hotty(ctx, event("card", "drag", "cv", mp.pack({ c = 2, r = 0 })))
-		eq(#sent(ctx), 0)
+		eq(actions(sent(ctx)), "ready card")
 	end
 )
 

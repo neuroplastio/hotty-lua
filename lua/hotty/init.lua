@@ -29,8 +29,8 @@ M.NUMBER = "7279" -- the OSC number
 M.CHUNK = 4096 -- the most base64 bytes in one sequence
 M.MAX_SIZE = 1000 -- the most columns or rows of a surface
 M.MAX_NAME = 64 -- the longest surface name
-M.VERSION = "0.11" -- the newest protocol version this SDK speaks (SPEC §4)
-M.VERSIONS = { "0.10", "0.11" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
+M.VERSION = "0.12" -- the newest protocol version this SDK speaks (SPEC §4)
+M.VERSIONS = { "0.11", "0.12" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
 M.COMPRESS_FROM = 256 -- the smallest payload a program may compress
 M.SCAN_MAX = 65536 -- the longest hotty sequence a Scanner takes
 
@@ -58,6 +58,9 @@ M.EVENT_GESTURE_START = "gesturestart" -- two fingers, or a touchpad's pinch, on
 M.EVENT_GESTURE = "gesture" -- the gesture's transform changed (SPEC §9.8)
 M.EVENT_GESTURE_END = "gestureend" -- fewer than two fingers left, or the pinch ended (SPEC §9.8)
 M.EVENT_WHEEL = "wheel" -- the wheel over an element with wheel, in CSS pixels (SPEC §9.9)
+M.EVENT_WHEEL_END = "wheelend" -- the wheel at rest over an element with data-wheel="move" (SPEC §9.11)
+M.EVENT_COAST_CANCEL = "coastcancel" -- a coast cut short, where it stopped (SPEC §9.11)
+M.EVENT_AIM = "aim" -- where a dragged element's release would settle changed (SPEC §9.11)
 M.EVENT_POINTER = "pointer" -- the user pointed with another kind of pointer (SPEC §9); no surface
 M.EVENTS = {
 	"click",
@@ -81,6 +84,9 @@ M.EVENTS = {
 	"gesture",
 	"gestureend",
 	"wheel",
+	"wheelend",
+	"coastcancel",
+	"aim",
 	"command",
 	"caps",
 	"pointer",
@@ -143,7 +149,8 @@ M.FEATURE_HOVER = "hover" -- it says where the pointer is, with hover events (SP
 M.FEATURE_COUNT = "count" -- it says that a click repeats one before it (SPEC §9)
 M.FEATURE_MENU = "menu" -- it keeps a program's menu, shows its levels and lets the user pick from it (SPEC §10.7)
 M.FEATURE_BACKDROP = "backdrop" -- it draws a placement with b=1 under the cells, as a backdrop (SPEC §5.2)
-M.FEATURES = { "passthrough", "hover", "count", "menu", "backdrop" }
+M.FEATURE_FEEDBACK = "feedback" -- it moves what is dragged, pinched or wheeled itself, as data-release, data-wheel, data-ink, data-zoom and data-view-margin say (SPEC §9.11)
+M.FEATURES = { "passthrough", "hover", "count", "menu", "backdrop", "feedback" }
 
 -- The buttons, as the DOM numbers them (SPEC §9). A later button is 6 or
 -- more, and has no name.
@@ -369,7 +376,7 @@ local function command(pairs_, payload, default_q, opts)
 	return M.encode(pairs_, payload, opts)
 end
 
---- The versions the query lists, lowest first, comma-separated ("0.10,0.11").
+--- The versions the query lists, lowest first, comma-separated ("0.11,0.12").
 function M.query_versions()
 	local list = {}
 	for i = 1, #M.VERSIONS do
@@ -1013,6 +1020,10 @@ local AREA = { c = "int", r = "int", w = "int", h = "int" }
 -- Message:event checks the length of, and a pen's pressure, floats.
 local POINTS = { { "int" } }
 local PRESSURE = { "float" }
+-- A pair, across and down (SPEC §9.11): an array of two floats, which
+-- Message:event checks the length of.
+local VEC2 = { "float" }
+local PAIRS = { "translation", "velocity", "origin", "offset" }
 local DRAG = {
 	c = "int",
 	r = "int",
@@ -1051,8 +1062,34 @@ local DRAG_END = {
 	cut = "bool",
 	pts = POINTS,
 	pressure = PRESSURE,
+	translation = VEC2,
+	velocity = VEC2,
+	to = "str",
 }
-local GESTURE = { c = "int", r = "int", x = "int", y = "int", fingers = "int", scale = "float", angle = "float" }
+-- A gesture's turn is rotation, and angle from a 0.11 host (SDK.md §3.9).
+local GESTURE = {
+	c = "int",
+	r = "int",
+	x = "int",
+	y = "int",
+	fingers = "int",
+	scale = "float",
+	rotation = "float",
+	angle = "float",
+}
+local GESTURE_END = {
+	c = "int",
+	r = "int",
+	x = "int",
+	y = "int",
+	fingers = "int",
+	scale = "float",
+	rotation = "float",
+	angle = "float",
+	translation = VEC2,
+	origin = VEC2,
+	to = "str",
+}
 local GESTURE_START = {
 	c = "int",
 	r = "int",
@@ -1060,6 +1097,7 @@ local GESTURE_START = {
 	y = "int",
 	fingers = "int",
 	scale = "float",
+	rotation = "float",
 	angle = "float",
 	mods = "int",
 	pointer = "str",
@@ -1117,7 +1155,7 @@ local DETAIL = {
 	dragend = DRAG_END,
 	gesturestart = GESTURE_START,
 	gesture = GESTURE,
-	gestureend = GESTURE,
+	gestureend = GESTURE_END,
 	wheel = {
 		dx = "float",
 		dy = "float",
@@ -1128,7 +1166,11 @@ local DETAIL = {
 		mods = "int",
 		pointer = "str",
 		precise = "bool",
+		offset = VEC2,
 	},
+	wheelend = { translation = VEC2, to = "str" },
+	coastcancel = { translation = VEC2 },
+	aim = { to = "str" },
 	pointer = { pointer = "str" },
 	hover = { c = "int", r = "int", out = "bool" },
 	move = { c = "int", r = "int", x = "int", y = "int", mods = "int", pointer = "str", out = "bool" },
@@ -1365,6 +1407,11 @@ function Message:event()
 			end
 		end
 	end
+	for _, k in ipairs(PAIRS) do
+		if d and d[k] and #d[k] ~= 2 then
+			d = nil
+		end
+	end
 	if d and d.pts then
 		-- Each point is x, y and ms, and no more.
 		for _, p in ipairs(d.pts) do
@@ -1545,11 +1592,13 @@ end
 
 local GESTURES = { gesturestart = true, gesture = true, gestureend = true }
 
---- A gesture's centre and transform (SPEC §9.8): {c, r, x, y, scale, angle,
---- fingers}, the centre's cell, its steps x and y (each nil where the
---- detail has none), the spread over the spread at the start and the turn
---- since it in degrees, clockwise (1 and 0 where the detail has none, as at
---- the start), and the fingers down; nil where the detail has no cell.
+--- A gesture's centre and transform (SPEC §9.8): {c, r, x, y, scale,
+--- rotation, fingers}, the centre's cell, its steps x and y (each nil where
+--- the detail has none), the spread over the spread at the start and the
+--- turn since it in degrees, clockwise (1 and 0 where the detail has none,
+--- as at the start), and the fingers down; nil where the detail has no
+--- cell. A 0.11 host names the turn angle, which reads as rotation where
+--- the detail has no rotation.
 function Event:gesture()
 	if not GESTURES[self.kind] then
 		return nil
@@ -1564,9 +1613,58 @@ function Event:gesture()
 		x = d.x,
 		y = d.y,
 		scale = d.scale or 1,
-		angle = d.angle or 0,
+		rotation = d.rotation or d.angle or 0,
 		fingers = d.fingers or 0,
 	}
+end
+
+-- The detail's pair k as {x, y}, where the kind carries it; nil when absent.
+local function pair(e, k)
+	local schema = DETAIL[e.kind]
+	local p = schema and schema[k] and e.detail[k]
+	if not p then
+		return nil
+	end
+	return { x = p[1], y = p[2] }
+end
+
+--- How far, across and down, in the surface's CSS pixels (SPEC §9.1, §9.8,
+--- §9.11): {x, y}, in a dragend the pointer's from the press, in a
+--- gestureend the centre's from the gesturestart, in a wheelend the wheel's
+--- moves the host showed, in a coastcancel where the coast stopped; nil
+--- when the detail has none, as from a 0.11 host.
+function Event:translation()
+	return pair(self, "translation")
+end
+
+--- How fast the pointer moved as a dragend's was let go, in CSS pixels per
+--- millisecond (SPEC §9.1): {x, y}, {0, 0} for a pointer held still; nil
+--- when the detail has none.
+function Event:velocity()
+	return pair(self, "velocity")
+end
+
+--- Where a gestureend's centre was at its gesturestart, in CSS pixels from
+--- the top left of the element's border box (SPEC §9.8): {x, y}; nil when
+--- the detail has none.
+function Event:origin()
+	return pair(self, "origin")
+end
+
+--- A wheel's pointer in the element it moves, in CSS pixels from the top
+--- left of its border box, on an element with data-wheel="move" (SPEC
+--- §9.11): {x, y}; nil when the detail has none.
+function Event:offset()
+	return pair(self, "offset")
+end
+
+--- Where a release settled, in a dragend, a gestureend or a wheelend, or
+--- where a dragged element would settle, in an aim (SPEC §9.11): "left",
+--- "right", "up", "down" or "back" for dismiss, a snap point as the
+--- document wrote it; "" when absent.
+function Event:to()
+	local schema = DETAIL[self.kind]
+	return schema and schema.to and self.detail.to or ""
 end
 
 --- A wheel over an element that takes it (SPEC §9.9): {dx, dy, c, r, x, y,
@@ -1731,7 +1829,7 @@ function Caps:merge(changed)
 end
 
 --- Whether the host has an optional feature (SPEC §4): "passthrough",
---- "hover", "count", "menu" or "backdrop". Everything else a host of its
+--- "hover", "count", "menu", "backdrop" or "feedback". Everything else a host of its
 --- version does, it does.
 function Caps:has(feature)
 	return has(self.features, feature)
@@ -2585,38 +2683,19 @@ function M.with_ack(control, n)
 	return out
 end
 
--- A version's major and minor as numbers, or nil.
-local function version_numbers(v)
-	local major, minor = tostring(v or ""):match("^(%d+)%.(%d+)$")
-	if not major then
-		return nil
-	end
-	return tonumber(major), tonumber(minor)
-end
-
 local Acks = {}
 Acks.__index = Acks
 M.Acks = Acks
 
 --- The counts a program answers its paced surfaces with (SDK.md §4.9): for
 --- each surface, how many of its events the program has read, and one count
---- for the terminal's stream, the events with no surface. opts.version is
---- the session's, as the capabilities give it (Caps.v), VERSION when nil:
---- in a 0.10 session nothing is stamped. acks.version may be set as the
---- session changes.
-function M.acks(opts)
+--- for the terminal's stream, the events with no surface.
+function M.acks()
 	return setmetatable({
-		version = opts and opts.version or M.VERSION,
 		counts = {}, -- surface (STREAM: the stream) to events read
 		sent = {}, -- surface (STREAM: the stream) to the last ack that went there
 		paced = {}, -- surfaces placed with pace=1, and STREAM for a paced stream
 	}, Acks)
-end
-
--- Whether the session's version has acks: 0.11 or later.
-function Acks:stamps()
-	local major, minor = version_numbers(self.version)
-	return major ~= nil and (major > 0 or minor >= 11)
 end
 
 --- Counts one event, under its surface or the stream, as it is handed to
@@ -2681,7 +2760,7 @@ function Acks:stamp_one(ctl, rest)
 	local out
 	if values.ack ~= nil then
 		self.sent[key] = M.ack_of(values)
-	elseif self:stamps() then
+	else
 		local n = self:count(key)
 		self.sent[key] = n
 		local parts = {}
@@ -2705,7 +2784,7 @@ end
 --- stays. It sees a Del of a surface, a Del of all and a full reset (ESC c)
 --- go out, and forgets the surfaces they remove; and it notes which
 --- surfaces, and whether the stream, are paced, from the placements and
---- a=edit it sees. In a 0.10 session it stamps nothing. Returns the bytes.
+--- a=edit it sees. Returns the bytes.
 function Acks:stamp(data)
 	if data == nil or data == "" then
 		return data
@@ -2751,11 +2830,8 @@ end
 
 --- The Ready commands due, stamped, as they go out: one for each paced
 --- surface, and the stream where it is paced, whose count rose since the
---- last ack that went there; "" when none is, and in a 0.10 session.
+--- last ack that went there; "" when none is.
 function Acks:ready()
-	if not self:stamps() then
-		return ""
-	end
 	local due = {}
 	for key in pairs(self.paced) do
 		if self:count(key) > (self.sent[key] or 0) then
