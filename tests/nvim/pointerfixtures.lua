@@ -88,6 +88,7 @@ local fixtures = {
 	["an ack that is not a whole number"] = { { "p", 0, 0, 10, 1 } },
 	["pace=0 sends what is held"] = pair,
 	["what is held goes first"] = { { "a", 0, 0, 3, 1 } },
+	["a mouse drags an element with hold in its data-drag"] = { { "h", 0, 0, 6, 1 } },
 }
 
 local M = {}
