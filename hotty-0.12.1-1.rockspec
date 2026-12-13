@@ -2,10 +2,10 @@ rockspec_format = "3.0"
 package = "hotty"
 -- MAJOR.MINOR is the hotty version the SDK speaks (M.VERSION), and PATCH this
 -- repository's own (gov P-5 rule 6); the revision after "-" is the rockspec's.
-version = "0.12.0-1"
+version = "0.12.1-1"
 source = {
 	url = "git+https://github.com/neuroplastio/hotty-lua.git",
-	tag = "v0.12.0",
+	tag = "v0.12.1",
 }
 description = {
 	summary = "The Lua SDK for hotty, HTML over the TTY, for Neovim plugins and plx scripts",
