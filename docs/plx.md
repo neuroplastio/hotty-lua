@@ -5,11 +5,11 @@ for plx scripts, is built on. plexos owns plx's side; this is what the two
 agreed on 2026-10-07 (plexos `vault/tasks/hotty-sdks.md`, HOTTY-LUA-01).
 
 Use the session's negotiated `caps.v` to choose what to rely on. Both
-0.11 and 0.12 send `gesture` and `wheel` where an element asks for them in
+0.11, 0.12 and 0.13 send `gesture` and `wheel` where an element asks for them in
 `data-on`, and the kind of pointer (`ev:pointer()`, and `session.pointer`
 from the terminal's `pointer` events), pace a surface placed with
 `pace = true`, send `path` and `move` where a stroke or a hover asks for
-them, and merge a command's repeats into `times`. A 0.12 host with
+them, and merge a command's repeats into `times`. A 0.12 or 0.13 host with
 `feedback` (`caps:has(hotty.FEATURE_FEEDBACK)`) also moves what is
 dragged, pinched or wheeled on a paced surface until the script answers,
 and says where it went (`ev:translation()`, `ev:to()`); for 0.11, and a
@@ -24,7 +24,7 @@ on the alternate screen.
   preloads it into every script's state, so `require("hotty")` works with
   no `package.path`. `make hotty-lua REV=<sha>` in plexos refreshes the copy.
   From hotty 0.2 the copy has `hotty.msgpack` and `hotty.utf8`, and no
-  `hotty.json`. hotty 0.3 to 0.12 change no seam; the delta, the menu, the
+  `hotty.json`. hotty 0.3 to 0.13 change no seam; the delta, the menu, the
   key names, the backdrop, scroll and hit are written in `init.lua` and `keys.lua`.
   The state is gopher-lua v1.1.2 with every standard library, no `bit`, and
   a registry raised for `table.concat` over many strings. `make check` here
@@ -149,7 +149,7 @@ no fences. What plx-script gives it, as agreed:
    causes; it draws no frame itself. The adapter reads `hotty.caps(raw)`
    and sends its documents again. Capabilities that do not decode, or whose
    `v` is not a version this hotty-lua speaks (`hotty.VERSIONS`, `"0.11"` and
-   `"0.12"`; `hotty.speaks(v)`),
+   `"0.12" and "0.13"`; `hotty.speaks(v)`),
    none included, are no host (SPEC §4).
 2. **Sending.** `ctx:hotty_send(s)` writes hotty commands (the builders'
    strings) for the script's own surfaces to the instance's output, in

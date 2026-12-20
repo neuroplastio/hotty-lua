@@ -192,7 +192,7 @@ test("a host: detected native, with its capabilities", function(spawn)
 		return t.lua("return T.mode") == "native"
 	end, "native")
 	eq(t.lua("return T.host"), "fake")
-	eq(t.lua("return T.term.caps.v"), "0.12")
+	eq(t.lua("return T.term.caps.v"), "0.13")
 	eq(t.host.queries, 1)
 	eq(t.host.problems, {})
 	return t
@@ -232,7 +232,7 @@ test(
 		wait(function()
 			return t.host.placements["t-card"] ~= nil
 		end, "the card's placement")
-		eq(t.lua("return T.term.caps.v"), "0.12")
+		eq(t.lua("return T.term.caps.v"), "0.13")
 		eq(t.host.queries, 1)
 		eq(t.host.problems, {})
 		return t
@@ -614,7 +614,7 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 		<a id=link href="next" data-on="aux">Next</a>
 	]]
 	local secondary, middle = hotty.BUTTON_SECONDARY, hotty.BUTTON_MIDDLE
-	for _, version in ipairs({ "0.11", "0.12" }) do
+	for _, version in ipairs({ "0.11", "0.12", "0.13" }) do
 		local host = fakehost.new({ version = version })
 		host:feed(hotty.query())
 		host:feed(hotty.doc("card", html))
@@ -659,7 +659,7 @@ test("the fake host plays context menus, auxiliary clicks and drags by element",
 			{ e = "drag", s = "card", t = "outer", detail = { c = 5, r = 1 } },
 		})
 		local ended = { c = 2, r = 0 }
-		if version == "0.12" then
+		if version ~= "0.11" then
 			ended.translation, ended.velocity = { 0, 0 }, { 0, 0 }
 		end
 		eq(pointer("up", "aux", middle), {
@@ -674,8 +674,8 @@ end)
 
 test("the fake host plays fingers, a gesture, a wheel and the kind of pointer (SDK.md §4.4)", function()
 	local hotty = require("hotty")
-	for _, version in ipairs({ "0.12", "0.11" }) do
-		local new = version == "0.12"
+	for _, version in ipairs({ "0.13", "0.12", "0.11" }) do
+		local new = version ~= "0.11"
 		-- A 0.12 session's dragend says how far and how fast, its gestureend
 		-- how far the centre moved; a 0.11 session's gesture names its
 		-- rotation angle.
@@ -1040,9 +1040,9 @@ test("the host answers in the highest version a query shares, EVERSION when none
 	eq(answer(host, "0.11"), "0.11")
 	eq(host.session, "0.11", "the negotiated 0.11 session")
 	eq(answer(host, "0.12"), "0.12")
-	eq(answer(host, "0.10"), "EVERSION 0.12,0.11")
+	eq(answer(host, "0.10"), "EVERSION 0.13,0.12,0.11")
 	eq(answer(fakehost.new({ version = "0.12" }), "0.11"), "EVERSION 0.12")
-	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.11,0.12\27\\\27[c")
+	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.11,0.12,0.13\27\\\27[c")
 end)
 
 test("a full reset ends the fake host session, including a split ESC c", function()
@@ -1052,7 +1052,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		host:feed(hotty.query())
 		host:feed(hotty.doc("old", "<p>old</p>", { q = 2 }))
 		host:feed(hotty.place("old", { cols = 10, rows = 1 }, { q = 2 }))
-		eq(host.session, "0.12")
+		eq(host.session, "0.13")
 		if split then
 			host:feed("\27")
 			host:feed("c")
@@ -1064,7 +1064,7 @@ test("a full reset ends the fake host session, including a split ESC c", functio
 		eq(host.placements, {})
 		eq(host.flags, {})
 		host:feed(hotty.query())
-		eq(host.session, "0.12")
+		eq(host.session, "0.13")
 	end
 end)
 

@@ -5,18 +5,19 @@ HTML over the TTY. With it, a Lua program shows small HTML documents, called
 surfaces, on rectangles of cells, and hears what the user does in them. It
 is written for two places: Neovim plugins, and plx scripts.
 
-It speaks hotty 0.12 and 0.11. The query lists both versions lowest first
-(`v=0.11,0.12`), and `caps.v` is the one the host negotiated. A 0.10 host
+It speaks hotty 0.13, 0.12 and 0.11. The query lists them lowest first
+(`v=0.11,0.12,0.13`), and `caps.v` is the one the host negotiated. A 0.10 host
 leads to the cells rendition. Replies, events, and deltas carry MessagePack
 bodies, and keys use myelin key names 0.1. See
-[Upgrading from 0.11](#upgrading-from-011),
+[Upgrading from 0.12](#upgrading-from-012),
+[from 0.11](#upgrading-from-011),
 [from 0.10](#upgrading-from-010), [from 0.9](#upgrading-from-09),
 [from 0.8](#upgrading-from-08),
 [from 0.7](#upgrading-from-07), [from 0.6](#upgrading-from-06),
 [from 0.5](#upgrading-from-05), [from 0.4](#upgrading-from-04),
 [from 0.3](#upgrading-from-03) and [from 0.2](#upgrading-from-02).
 
-0.12.x speaks hotty 0.12 and 0.11. The patch number belongs to this repository.
+0.13.x speaks hotty 0.13, 0.12 and 0.11. The patch number belongs to this repository.
 The package is `hotty` on LuaRocks, for Lua 5.1 and
 LuaJIT:
 
@@ -25,9 +26,9 @@ luarocks install hotty
 ```
 
 `luarocks make` builds a checkout, from its rockspec
-(`hotty-0.12.1-1.rockspec`).
+(`hotty-0.13.0-1.rockspec`).
 
-It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.12.0/SDK.md)
+It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.13.0/SDK.md)
 in two layers:
 
 - `require("hotty")` is the **wire layer** (SDK.md §3): it builds commands,
@@ -195,6 +196,36 @@ Where Lua differs:
   and the body does not decode. An int further than 2^53 − 1 from 0 does
   not decode either. [`docs/plx.md`](docs/plx.md) has the contract.
 
+## Upgrading from 0.12
+
+Check `caps.v == "0.13"` and `caps:has(hotty.FEATURE_MOTION)` before
+sending a plan. At home on the alternate screen, these commands prepare
+an inert document and show it twice. A tap on the card asks for "open".
+
+```lua
+local hotty = require("hotty")
+local bytes = hotty.doc("scene", "<p>Fallback</p>")
+    .. hotty.source("frame", "scene", 40, 8, "<p>Notes</p>")
+    .. hotty.motion("scene", 80, 24, {
+        rev = 1,
+        views = {
+            { id = "pane", src = "frame", r = {0, 0, 320, 128} },
+            { id = "card", src = "frame", r = {330.5, 0, 80, 32}, hit = {tap = "open"} },
+        },
+    })
+```
+
+On `EVENT_MOTION`, read `ev.target`, `ev:rev()`, `ev:travel()`,
+`ev:drop()` and `ev:camera()`. Send a new plan with a higher revision
+and `ack = ev.target` even when staying put. `EVENT_CAMERA` reports
+the revision and camera as well. A camera is an array of x, y and scale.
+
+With `FEATURE_CELLS`, declare `hotty.cells("grid")`, place it at the
+cursor with fixed dimensions and bind a view with `cells = "grid"`.
+Keep writing ordinary terminal output. Under 0.13 feedback, paced surfaces
+can use `data-ink="variable"` and `data-pan-gain="2"` without changing
+their event readers.
+
 ## Upgrading from 0.11
 
 What a caller changes (SDK.md Appendix K):
@@ -305,7 +336,7 @@ last focused target to open its menu on those keys.
 Place the menu above the surface with a higher `z`, give it focus, and
 close it on `blur`, Escape or a pick. A `dragstart` without a button
 field reads as `BUTTON_PRIMARY`. Keep the button from `dragstart`
-for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/v0.12.0/SDK.md#47-context-menus)
+for the rest of the drag. [SDK context menus](https://github.com/neuroplastio/hotty/blob/v0.13.0/SDK.md#47-context-menus)
 
 ## Upgrading from 0.7
 
@@ -356,7 +387,7 @@ move together:
 - **Enter commits a text field, in a form or not.** Enter in an `input` the
   user changed sends `change`, and in a form `change` then `submit`. A
   program that read a lone field only on `blur` hears it on Enter too.
-- **The current versions are `"0.11"` and `"0.12"`**.
+- **The current versions are `"0.11"`, `"0.12"` and `"0.13"`**.
 
 ## Upgrading from 0.4
 
@@ -371,7 +402,7 @@ move together:
   `input`, and do not resend with the `rev` the detail names.
 - **`caret`** (`EVENT_CARET`) is a new event kind, and `input` carries `sel`
   for a field with `data-on~=caret`.
-- **The current versions are `"0.11"` and `"0.12"`**.
+- **The current versions are `"0.11"`, `"0.12"` and `"0.13"`**.
 
 ## Upgrading from 0.3
 
@@ -396,7 +427,7 @@ menus, and its tests' fake hosts move together:
   it types (`ctrl+key_w`, `ctrl+w`).
 - **`MOD_CONTROL` and `MOD_META`** are `MOD_CTRL` and `MOD_SUPER`, with the
   same bits.
-- **The current versions are `"0.11"` and `"0.12"`**.
+- **The current versions are `"0.11"`, `"0.12"` and `"0.13"`**.
 
 ## Upgrading from 0.2
 

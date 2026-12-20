@@ -29,8 +29,8 @@ M.NUMBER = "7279" -- the OSC number
 M.CHUNK = 4096 -- the most base64 bytes in one sequence
 M.MAX_SIZE = 1000 -- the most columns or rows of a surface
 M.MAX_NAME = 64 -- the longest surface name
-M.VERSION = "0.12" -- the newest protocol version this SDK speaks (SPEC §4)
-M.VERSIONS = { "0.11", "0.12" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
+M.VERSION = "0.13" -- the newest protocol version this SDK speaks (SPEC §4)
+M.VERSIONS = { "0.11", "0.12", "0.13" } -- every version it speaks, lowest first, as its query lists them (SPEC §15)
 M.COMPRESS_FROM = 256 -- the smallest payload a program may compress
 M.SCAN_MAX = 65536 -- the longest hotty sequence a Scanner takes
 
@@ -58,6 +58,8 @@ M.EVENT_GESTURE_START = "gesturestart" -- two fingers, or a touchpad's pinch, on
 M.EVENT_GESTURE = "gesture" -- the gesture's transform changed (SPEC §9.8)
 M.EVENT_GESTURE_END = "gestureend" -- fewer than two fingers left, or the pinch ended (SPEC §9.8)
 M.EVENT_WHEEL = "wheel" -- the wheel over an element with wheel, in CSS pixels (SPEC §9.9)
+M.EVENT_MOTION = "motion"
+M.EVENT_CAMERA = "camera"
 M.EVENT_WHEEL_END = "wheelend" -- the wheel at rest over an element with data-wheel="move" (SPEC §9.11)
 M.EVENT_COAST_CANCEL = "coastcancel" -- a coast cut short, where it stopped (SPEC §9.11)
 M.EVENT_AIM = "aim" -- where a dragged element's release would settle changed (SPEC §9.11)
@@ -85,6 +87,8 @@ M.EVENTS = {
 	"gestureend",
 	"wheel",
 	"wheelend",
+	"motion",
+	"camera",
 	"coastcancel",
 	"aim",
 	"command",
@@ -149,6 +153,8 @@ M.FEATURE_HOVER = "hover" -- it says where the pointer is, with hover events (SP
 M.FEATURE_COUNT = "count" -- it says that a click repeats one before it (SPEC §9)
 M.FEATURE_MENU = "menu" -- it keeps a program's menu, shows its levels and lets the user pick from it (SPEC §10.7)
 M.FEATURE_BACKDROP = "backdrop" -- it draws a placement with b=1 under the cells, as a backdrop (SPEC §5.2)
+M.FEATURE_MOTION = "motion"
+M.FEATURE_CELLS = "cells"
 M.FEATURE_FEEDBACK = "feedback" -- it moves what is dragged, pinched or wheeled itself, as data-release, data-wheel, data-ink, data-zoom and data-view-margin say (SPEC §9.11)
 M.FEATURES = { "passthrough", "hover", "count", "menu", "backdrop", "feedback" }
 
@@ -376,7 +382,7 @@ local function command(pairs_, payload, default_q, opts)
 	return M.encode(pairs_, payload, opts)
 end
 
---- The versions the query lists, lowest first, comma-separated ("0.11,0.12").
+--- The versions the query lists, lowest first, comma-separated ("0.11,0.12,0.13").
 function M.query_versions()
 	local list = {}
 	for i = 1, #M.VERSIONS do
@@ -576,6 +582,92 @@ local function mp_int(n)
 	end
 	local hi = floor(n / 4294967296)
 	return "\211" .. mp_be(4294967296 + hi, 4) .. mp_be(n - hi * 4294967296, 4)
+end
+
+--- Retain a fixed-size document for a stage (SPEC §5.6).
+function M.source(surface, stage, cols, rows, html, opts)
+	return command(
+		{ { "a", "doc" }, { "s", surface }, { "c", int(cols) }, { "r", int(rows) }, { "source", stage } },
+		html,
+		M.REPLY_ON_ERROR,
+		opts
+	)
+end
+
+--- Declare a native cells surface. Place it at the cursor with place.
+function M.cells(surface, opts)
+	return command({ { "a", "cells" }, { "s", surface } }, nil, M.REPLY_ON_ERROR, opts)
+end
+
+-- Plans accept integer and fractional geometry. Lua 5.1 has no string.pack.
+local function mp_number(n)
+	assert(math.abs(n) < 2 ^ 53, "plan number out of range")
+	if n == floor(n) then
+		return mp_int(n)
+	end
+	local f, e = math.frexp(math.abs(n))
+	local m
+	if e < -1021 then
+		m = math.abs(n) / 2 ^ -1022 * 2 ^ 52
+		e = 0
+	else
+		m = (2 * f - 1) * 2 ^ 52
+		e = e + 1022
+	end
+	local sign = n < 0 and 128 or 0
+	return "\203" .. char(sign + floor(e / 16), (e % 16) * 16 + floor(m / 2 ^ 48)) .. mp_be(m % 2 ^ 48, 6)
+end
+
+-- Empty views are an array. Empty routes and hit are maps. A map key
+-- (including a route name) can itself be "views", so only use this hint
+-- for empty tables.
+local function mp_plan(v, key, depth)
+	assert(depth <= 32, "plan too deeply nested")
+	if type(v) == "string" then
+		return mp_str(v)
+	end
+	if type(v) == "boolean" then
+		return v and "\195" or "\194"
+	end
+	if type(v) == "number" then
+		return mp_number(v)
+	end
+	assert(type(v) == "table", "invalid plan value")
+	local keys, count = {}, 0
+	for k in pairs(v) do
+		if type(k) == "string" then
+			keys[#keys + 1] = k
+		else
+			assert(type(k) == "number" and k > 0 and floor(k) == k, "invalid array index")
+			count = count + 1
+		end
+	end
+	local out = {}
+	if count > 0 or (#keys == 0 and key == "views") then
+		assert(#keys == 0, "mixed plan array and map")
+		out[1] = mp_array(count)
+		for i = 1, count do
+			out[#out + 1] = mp_plan(v[i], nil, depth + 1)
+		end
+	else
+		table.sort(keys)
+		out[1] = mp_map(#keys)
+		for _, k in ipairs(keys) do
+			out[#out + 1] = mp_str(k)
+			out[#out + 1] = mp_plan(v[k], k, depth + 1)
+		end
+	end
+	return concat(out)
+end
+
+--- Place the stage at home. plan is the table from SPEC §5.6.
+function M.motion(surface, cols, rows, plan, opts)
+	return command(
+		{ { "a", "place" }, { "s", surface }, { "c", int(cols) }, { "r", int(rows) }, { "C", "1" }, { "motion", "1" } },
+		mp_plan(plan, nil, 0),
+		M.REPLY_ON_ERROR,
+		opts
+	)
 end
 
 -- Ops (SDK.md §3.4.3) ------------------------------------------------------------
@@ -1023,7 +1115,7 @@ local PRESSURE = { "float" }
 -- A pair, across and down (SPEC §9.11): an array of two floats, which
 -- Message:event checks the length of.
 local VEC2 = { "float" }
-local PAIRS = { "translation", "velocity", "origin", "offset" }
+local PAIRS = { "translation", "velocity", "origin", "offset", "travel" }
 local DRAG = {
 	c = "int",
 	r = "int",
@@ -1168,6 +1260,8 @@ local DETAIL = {
 		precise = "bool",
 		offset = VEC2,
 	},
+	motion = { rev = "int", travel = VEC2, drop = "str", camera = { "float" } },
+	camera = { rev = "int", camera = { "float" } },
 	wheelend = { translation = VEC2, to = "str" },
 	coastcancel = { translation = VEC2 },
 	aim = { to = "str" },
@@ -1412,6 +1506,9 @@ function Message:event()
 			d = nil
 		end
 	end
+	if d and t.camera and d.camera and #d.camera ~= 3 then
+		d = nil
+	end
 	if d and d.pts then
 		-- Each point is x, y and ms, and no more.
 		for _, p in ipairs(d.pts) do
@@ -1441,10 +1538,16 @@ function Event:value()
 end
 
 --- The control's revision (SPEC §6.4), an int: change, input, caret. It is
---- what set_field sends back as rev.
+--- what set_field sends back as rev. For motion and camera, the plan revision.
 function Event:rev()
 	local k = self.kind
-	if k ~= M.EVENT_CHANGE and k ~= M.EVENT_INPUT and k ~= M.EVENT_CARET then
+	if
+		k ~= M.EVENT_CHANGE
+		and k ~= M.EVENT_INPUT
+		and k ~= M.EVENT_CARET
+		and k ~= M.EVENT_MOTION
+		and k ~= M.EVENT_CAMERA
+	then
 		return nil
 	end
 	return self.detail.rev
@@ -1626,6 +1729,25 @@ local function pair(e, k)
 		return nil
 	end
 	return { x = p[1], y = p[2] }
+end
+
+--- Signed displacement in stage CSS pixels, or nil (SPEC §9.12).
+function Event:travel()
+	return pair(self, "travel")
+end
+
+--- Camera {x, y, scale} of a motion or camera event, or nil.
+function Event:camera()
+	if self.kind == M.EVENT_MOTION or self.kind == M.EVENT_CAMERA then
+		return self.detail.camera
+	end
+end
+
+--- Reorder destination, an empty string on other actions, or nil if absent.
+function Event:drop()
+	if self.kind == M.EVENT_MOTION then
+		return self.detail.drop
+	end
 end
 
 --- How far, across and down, in the surface's CSS pixels (SPEC §9.1, §9.8,

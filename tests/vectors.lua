@@ -205,6 +205,12 @@ local function build(b)
 		return hotty.query(a.n, { late = o.late })
 	elseif name == "withdraw_late" then
 		return hotty.withdraw_late()
+	elseif name == "source" then
+		return hotty.source(a.surface, a.stage, a.cols, a.rows, a.html, opts)
+	elseif name == "cells" then
+		return hotty.cells(a.surface, opts)
+	elseif name == "motion" then
+		return hotty.motion(a.surface, a.cols, a.rows, a.plan, opts)
 	elseif name == "doc" then
 		return hotty.doc(a.surface, a.html, opts)
 	elseif name == "place" then
@@ -439,6 +445,9 @@ local function event_view(e)
 		cut = e:cut(),
 		gesture = e:gesture(),
 		wheel = e:wheel(),
+		travel = pair_view(e:travel()),
+		camera = e:camera(),
+		drop = e:drop(),
 		translation = pair_view(e:translation()),
 		velocity = pair_view(e:velocity()),
 		origin = pair_view(e:origin()),
@@ -700,7 +709,7 @@ local function run_detect(v)
 		if not det.caps then
 			return false, "no caps"
 		end
-		return match({ v = det.caps.v }, v.caps, "caps")
+		return match(caps_view(det.caps, v.caps), v.caps, "caps")
 	end
 	return true
 end

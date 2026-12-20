@@ -7,7 +7,7 @@
 --     ESC 7 / ESC 8, so it knows where each placement lands, and an erase in
 --     display (ED 2 or 3) drops every placement, as hottyterm does;
 --   - the host (when native): the query, answered in the highest version it
---     shares with the query (versions, "0.12" and "0.11"; version names one) or
+--     shares with the query (versions, "0.13", "0.12" and "0.11"; version names one) or
 --     with EVERSION, and every command, kept as
 --     surfaces and placements, with replies as SPEC §3.6 has them. It lays
 --     nothing out: r=auto gets auto_rows. Until a query answers, it speaks
@@ -57,7 +57,7 @@ function M.new(opts)
 		native = opts.native ~= false,
 		lenient = opts.lenient == true,
 		-- the versions it speaks, highest first; the session's is the one it answered
-		versions = opts.version and { opts.version } or opts.versions or { "0.12", "0.11" },
+		versions = opts.version and { opts.version } or opts.versions or { "0.13", "0.12", "0.11" },
 		session = nil,
 		caps = opts.caps,
 		platform = opts.platform,

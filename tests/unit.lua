@@ -1250,8 +1250,8 @@ test("doc's scroll: the axes as given; nil and 0 send no key", function()
 end)
 
 test("query: the SDK's version, and late after it", function()
-	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.11,0.12\27\\\27[c")
-	eq(hotty.query(3, { late = true }), "\27]7279;a=q:n=3:v=0.11,0.12:late=1\27\\\27[c")
+	eq(hotty.query(), "\27]7279;a=q:n=1:v=0.11,0.12,0.13\27\\\27[c")
+	eq(hotty.query(3, { late = true }), "\27]7279;a=q:n=3:v=0.11,0.12,0.13:late=1\27\\\27[c")
 	eq(hotty.withdraw_late(), "\27]7279;a=q:q=2\27\\", "no version")
 	local last = hotty.CODES[#hotty.CODES]
 	eq(last, hotty.EVERSION)
@@ -1324,6 +1324,26 @@ test("place: backdrop is b=1 after z, and nothing when false or nil (SPEC §5.2)
 	eq(m.control.b, "1", "place_at keeps it")
 	eq(m.control.C, "1")
 	eq(pl.keep_cursor, nil, "and leaves the placement as it was")
+end)
+
+test("motion: fractional geometry, empty poses and tuple validation", function()
+	local plan = {
+		rev = 7,
+		views = { { id = "v", r = { -0.125, 0.5, 80, 40 }, alpha = 0.25, world = true } },
+		camera = { 0, 0, 1.25 },
+		routes = { go = { views = {} } },
+	}
+	local _, m = hotty.decoder():feed(hotty.motion("scene", 20, 6, plan, { ack = 2 }))
+	eq(m.control.ack, "2")
+	local v = msgpack.decode(m.payload)
+	eq(v.views[1].r[1], -0.125)
+	eq(v.views[1].alpha, 0.25)
+	eq(v.views[1].world, true)
+	eq(v.camera[3], 1.25)
+	eq(m.payload:find("\165views\144", 1, true) ~= nil, true)
+	eq(ev("camera", mp.pack({ rev = 2, camera = { mp.float(0), mp.float(1) } })):rev(), nil)
+	eq(pcall(hotty.motion, "s", 1, 1, { views = { [2] = {} } }), false)
+	eq(pcall(hotty.motion, "s", 1, 1, { rev = 0 / 0 }), false)
 end)
 
 test("menu: a tree, each value in the smallest form; none leaves the program none", function()
@@ -1770,9 +1790,9 @@ test("features: named, and asked with has", function()
 	eq(c:has(hotty.FEATURE_BACKDROP), true)
 	eq(hotty.caps(mp.pack({ v = hotty.VERSION, features = { "hover" } })):has(hotty.FEATURE_BACKDROP), false)
 	eq(hotty.MENU_DEPTH, 8)
-	eq(hotty.VERSION, "0.12")
-	eq(table.concat(hotty.VERSIONS, " "), "0.11 0.12", "lowest first")
-	eq(hotty.query_versions(), "0.11,0.12", "the query lists them lowest first")
+	eq(hotty.VERSION, "0.13")
+	eq(table.concat(hotty.VERSIONS, " "), "0.11 0.12 0.13", "lowest first")
+	eq(hotty.query_versions(), "0.11,0.12,0.13", "the query lists them lowest first")
 	eq(hotty.speaks("0.11") and hotty.speaks("0.12"), true)
 	eq(
 		hotty.speaks("0.10")
@@ -1782,7 +1802,7 @@ test("features: named, and asked with has", function()
 			or hotty.speaks("0.10.0")
 			or hotty.speaks("0.5")
 			or hotty.speaks("99.0")
-			or hotty.speaks("0.11,0.12")
+			or hotty.speaks("0.11,0.12,0.13")
 			or hotty.speaks(nil),
 		false
 	)
@@ -2020,7 +2040,7 @@ test("detector: a reply to the query is a host only in the SDK's version", funct
 		eq(d.caps, nil)
 		eq(d.deadline, 310)
 	end
-	for _, v in ipairs({ "0.11", "0.12" }) do
+	for _, v in ipairs({ "0.11", "0.12", "0.13" }) do
 		local d = hotty.detector()
 		d:start(0)
 		eq(d:reply(reply({ { "a", "ok" }, { "n", "1" }, { "re", "q" } }, mp.pack({ v = v })), 10), true)

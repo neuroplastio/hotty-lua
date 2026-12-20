@@ -229,7 +229,7 @@ test("capabilities that do not decode, or name another version or none: text", f
 end)
 
 test("a host of either version it speaks is a host, and caps.v says which", function()
-	for _, v in ipairs({ "0.11", "0.12" }) do
+	for _, v in ipairs({ "0.11", "0.12", "0.13" }) do
 		local s = setup({ raw = mp.pack({ v = v, cellcss = { w = mp.float(9), h = mp.float(18) } }) })
 		eq(s.mode, hotty.NATIVE, v)
 		eq(s.caps.v, v)
