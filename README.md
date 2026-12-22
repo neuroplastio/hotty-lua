@@ -26,9 +26,9 @@ luarocks install hotty
 ```
 
 `luarocks make` builds a checkout, from its rockspec
-(`hotty-0.13.0-1.rockspec`).
+(`hotty-0.13.1-1.rockspec`).
 
-It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/v0.13.0/SDK.md)
+It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/main/SDK.md)
 in two layers:
 
 - `require("hotty")` is the **wire layer** (SDK.md §3): it builds commands,
@@ -219,6 +219,13 @@ On `EVENT_MOTION`, read `ev.target`, `ev:rev()`, `ev:travel()`,
 `ev:drop()` and `ev:camera()`. Send a new plan with a higher revision
 and `ack = ev.target` even when staying put. `EVENT_CAMERA` reports
 the revision and camera as well. A camera is an array of x, y and scale.
+
+With `FEATURE_ZONES`, call `hotty.zones({{id="work", c=2, r=1, w=60,
+h=25, gesture=true, wheel={hotty.MOD_SUPER}}})` to take gestures and
+Super-wheel over those cells. Add `swipe=true` to take finger swipes.
+`FEATURE_PAD_SWIPE` adds direct touchpad swipes. Match the zone by
+`e.target`. Check `e:cut()` before acting on release. Clear the active
+screen's zones with `hotty.zones()`.
 
 With `FEATURE_CELLS`, declare `hotty.cells("grid")`, place it at the
 cursor with fixed dimensions and bind a view with `cells = "grid"`.

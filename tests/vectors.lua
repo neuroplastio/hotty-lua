@@ -263,6 +263,8 @@ local function build(b)
 		return hotty.menu_hide(opts)
 	elseif name == "set_field" then
 		return hotty.set_field(a.surface, a.target, a.change, opts)
+	elseif name == "zones" then
+		return hotty.zones(a.areas, opts)
 	elseif name == "touch" then
 		return hotty.touch(a.areas, opts)
 	elseif name == "sync" then

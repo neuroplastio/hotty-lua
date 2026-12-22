@@ -1782,7 +1782,7 @@ test(
 )
 
 test("features: named, and asked with has", function()
-	eq(table.concat(hotty.FEATURES, " "), "passthrough hover count menu backdrop feedback")
+	eq(table.concat(hotty.FEATURES, " "), "passthrough hover count menu backdrop feedback motion cells zones padswipe")
 	eq(hotty.FEATURE_FEEDBACK, "feedback")
 	eq(hotty.FEATURE_MENU, "menu")
 	eq(hotty.FEATURE_BACKDROP, "backdrop")

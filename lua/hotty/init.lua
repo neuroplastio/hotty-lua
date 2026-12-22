@@ -57,6 +57,9 @@ M.EVENT_CAPS = "caps" -- a capability changed (SPEC §4); no surface
 M.EVENT_GESTURE_START = "gesturestart" -- two fingers, or a touchpad's pinch, on an element with gesture (SPEC §9.8)
 M.EVENT_GESTURE = "gesture" -- the gesture's transform changed (SPEC §9.8)
 M.EVENT_GESTURE_END = "gestureend" -- fewer than two fingers left, or the pinch ended (SPEC §9.8)
+M.EVENT_SWIPE_START = "swipestart"
+M.EVENT_SWIPE = "swipe"
+M.EVENT_SWIPE_END = "swipeend"
 M.EVENT_WHEEL = "wheel" -- the wheel over an element with wheel, in CSS pixels (SPEC §9.9)
 M.EVENT_MOTION = "motion"
 M.EVENT_CAMERA = "camera"
@@ -86,6 +89,9 @@ M.EVENTS = {
 	"gesture",
 	"gestureend",
 	"wheel",
+	"swipestart",
+	"swipe",
+	"swipeend",
 	"wheelend",
 	"motion",
 	"camera",
@@ -154,9 +160,11 @@ M.FEATURE_COUNT = "count" -- it says that a click repeats one before it (SPEC §
 M.FEATURE_MENU = "menu" -- it keeps a program's menu, shows its levels and lets the user pick from it (SPEC §10.7)
 M.FEATURE_BACKDROP = "backdrop" -- it draws a placement with b=1 under the cells, as a backdrop (SPEC §5.2)
 M.FEATURE_MOTION = "motion"
+M.FEATURE_ZONES = "zones"
+M.FEATURE_PAD_SWIPE = "padswipe"
 M.FEATURE_CELLS = "cells"
 M.FEATURE_FEEDBACK = "feedback" -- it moves what is dragged, pinched or wheeled itself, as data-release, data-wheel, data-ink, data-zoom and data-view-margin say (SPEC §9.11)
-M.FEATURES = { "passthrough", "hover", "count", "menu", "backdrop", "feedback" }
+M.FEATURES = { "passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe" }
 
 -- The buttons, as the DOM numbers them (SPEC §9). A later button is 6 or
 -- more, and has no name.
@@ -181,8 +189,9 @@ M.REVEAL_END = "end" -- its bottom at the bottom
 -- How deep a menu's items nest, the top level's being one deep (SPEC §10.7).
 M.MENU_DEPTH = 8
 
--- How many areas an a=touch may name (SPEC §9.6); a host refuses more.
+-- Each list has a separate limit (SPEC §9.6 and §9.13).
 M.TOUCH_MAX = 256
+M.ZONES_MAX = 256
 
 -- Quiet levels (SPEC §3.5).
 M.REPLY_ALWAYS = 0
@@ -981,6 +990,36 @@ function M.menu_hide(opts)
 	return command({ { "a", "menu" }, { "show", "0" } }, nil, M.NO_REPLY, opts)
 end
 
+--- Replace the active screen's cell input zones (SPEC §9.13).
+--- Send only after the host advertises zones. A nil or empty list clears it.
+--- Each entry needs id, c, r, w, h and at least one of swipe, gesture or wheel.
+function M.zones(areas, opts)
+	if areas == nil or #areas == 0 then
+		return command({ { "a", "zones" } }, nil, M.NO_REPLY, opts)
+	end
+	local out = { mp_map(1) .. mp_str("areas") .. mp_array(#areas) }
+	for _, a in ipairs(areas) do
+		local wheel = a.wheel or {}
+		local n = 5 + (a.swipe and 1 or 0) + (a.gesture and 1 or 0) + (#wheel > 0 and 1 or 0)
+		out[#out + 1] = mp_map(n) .. mp_str("id") .. mp_str(a.id)
+		for _, k in ipairs({ "c", "r", "w", "h" }) do
+			out[#out + 1] = mp_str(k) .. mp_int(a[k])
+		end
+		for _, k in ipairs({ "swipe", "gesture" }) do
+			if a[k] then
+				out[#out + 1] = mp_str(k) .. "\195"
+			end
+		end
+		if #wheel > 0 then
+			out[#out + 1] = mp_str("wheel") .. mp_array(#wheel)
+			for _, mask in ipairs(wheel) do
+				out[#out + 1] = mp_int(mask)
+			end
+		end
+	end
+	return command({ { "a", "zones" } }, join(out, #out), M.NO_REPLY, opts)
+end
+
 --- Names the cells where a finger drags as the mouse does (SPEC §9.6), so
 --- that what the program drags with the mouse in its cells, a slider, a
 --- finger drags too. areas is a list of { c, r, w, h, drag }: the first
@@ -1169,7 +1208,9 @@ local GESTURE = {
 	rotation = "float",
 	angle = "float",
 }
+local SWIPE = { c = "int", r = "int", pointer = "str", translation = VEC2 }
 local GESTURE_END = {
+	cut = "bool",
 	c = "int",
 	r = "int",
 	x = "int",
@@ -1245,6 +1286,9 @@ local DETAIL = {
 	dragstart = DRAG_START,
 	drag = DRAG,
 	dragend = DRAG_END,
+	swipestart = SWIPE,
+	swipe = SWIPE,
+	swipeend = { c = "int", r = "int", pointer = "str", translation = VEC2, cut = "bool" },
 	gesturestart = GESTURE_START,
 	gesture = GESTURE,
 	gestureend = GESTURE_END,
@@ -1605,11 +1649,12 @@ function Event:button()
 	return schema and schema.button and self.detail.button or nil
 end
 
-local POINTER_CELL = { press = true, contextmenu = true, auxclick = true }
+local POINTER_CELL =
+	{ press = true, contextmenu = true, auxclick = true, swipestart = true, swipe = true, swipeend = true }
 
 --- The pointer's column on a contextmenu, an auxclick, or a press where
 --- present, as an 0.8 host sent it. A menu opened with the keyboard has no
---- pointer cell.
+--- pointer cell. A swipe keeps the screen column of its start.
 function Event:c()
 	return POINTER_CELL[self.kind] and self.detail.c or nil
 end
@@ -1671,7 +1716,7 @@ end
 --- "pen", "touch", or a later kind, which a program takes as "mouse"; ""
 --- where the detail has none: from the keyboard, on the events that follow
 --- a dragstart or a gesturestart. Read on click, press, contextmenu,
---- dragstart, gesturestart, wheel, move and pointer.
+--- dragstart, gesturestart, wheel, move, pointer and every swipe event.
 function Event:pointer()
 	local schema = DETAIL[self.kind]
 	return schema and schema.pointer and self.detail.pointer or ""
@@ -1687,10 +1732,10 @@ function Event:finger()
 	return self.detail.finger
 end
 
---- Whether something other than the release or the lift ended the drag
---- (SPEC §9.1): a gesture, a hide, a new document, a lost pointer.
+--- Whether a drag, swipe or cell gesture ended early (SPEC §9.1, §9.13).
 function Event:cut()
-	return self.kind == M.EVENT_DRAG_END and self.detail.cut == true
+	return (self.kind == M.EVENT_DRAG_END or self.kind == M.EVENT_GESTURE_END or self.kind == M.EVENT_SWIPE_END)
+		and self.detail.cut == true
 end
 
 local GESTURES = { gesturestart = true, gesture = true, gestureend = true }
@@ -1750,11 +1795,11 @@ function Event:drop()
 	end
 end
 
---- How far, across and down, in the surface's CSS pixels (SPEC §9.1, §9.8,
---- §9.11): {x, y}, in a dragend the pointer's from the press, in a
---- gestureend the centre's from the gesturestart, in a wheelend the wheel's
---- moves the host showed, in a coastcancel where the coast stopped; nil
---- when the detail has none, as from a 0.11 host.
+--- Displacement {x, y} in CSS pixels (SPEC §9.1, §9.8, §9.11, §9.13).
+--- A swipe measures from its start, a dragend from the press, a
+--- gestureend from the original centre. A wheelend gives the motion the
+--- host showed and a coastcancel the place the coast stopped. Returns
+--- nil when absent, as from a 0.11 host.
 function Event:translation()
 	return pair(self, "translation")
 end
@@ -1767,8 +1812,8 @@ function Event:velocity()
 end
 
 --- Where a gestureend's centre was at its gesturestart, in CSS pixels from
---- the top left of the element's border box (SPEC §9.8): {x, y}; nil when
---- the detail has none.
+--- the top left of the element's border box or the screen for a zone
+--- (SPEC §9.8 and §9.13). Returns {x, y} or nil when absent.
 function Event:origin()
 	return pair(self, "origin")
 end
