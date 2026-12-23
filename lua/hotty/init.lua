@@ -1288,7 +1288,7 @@ local DETAIL = {
 	dragend = DRAG_END,
 	swipestart = SWIPE,
 	swipe = SWIPE,
-	swipeend = { c = "int", r = "int", pointer = "str", translation = VEC2, cut = "bool" },
+	swipeend = { c = "int", r = "int", pointer = "str", translation = VEC2, velocity = VEC2, cut = "bool" },
 	gesturestart = GESTURE_START,
 	gesture = GESTURE,
 	gestureend = GESTURE_END,
