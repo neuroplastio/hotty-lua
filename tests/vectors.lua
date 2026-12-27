@@ -449,6 +449,7 @@ local function event_view(e)
 		wheel = e:wheel(),
 		travel = pair_view(e:travel()),
 		camera = e:camera(),
+		phase = e:phase(),
 		drop = e:drop(),
 		translation = pair_view(e:translation()),
 		velocity = pair_view(e:velocity()),

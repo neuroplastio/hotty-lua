@@ -1305,7 +1305,7 @@ local DETAIL = {
 		offset = VEC2,
 	},
 	motion = { rev = "int", travel = VEC2, drop = "str", camera = { "float" } },
-	camera = { rev = "int", camera = { "float" } },
+	camera = { rev = "int", camera = { "float" }, phase = "str" },
 	wheelend = { translation = VEC2, to = "str" },
 	coastcancel = { translation = VEC2 },
 	aim = { to = "str" },
@@ -1785,6 +1785,17 @@ end
 function Event:camera()
 	if self.kind == M.EVENT_MOTION or self.kind == M.EVENT_CAMERA then
 		return self.detail.camera
+	end
+end
+
+--- What has a stage's camera, in a camera event (SPEC §9.12): "held" while
+--- the user holds it, "coast" while it moves on by itself, "rest" otherwise,
+--- or a later value as it came. Send a plan that answers one at "rest". Nil
+--- from an earlier host, and for a wheel whose stop the host can't tell: go
+--- by a pause then.
+function Event:phase()
+	if self.kind == M.EVENT_CAMERA then
+		return self.detail.phase
 	end
 end
 
