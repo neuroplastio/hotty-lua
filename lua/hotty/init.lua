@@ -1305,7 +1305,7 @@ local DETAIL = {
 		offset = VEC2,
 	},
 	motion = { rev = "int", travel = VEC2, drop = "str", camera = { "float" } },
-	camera = { rev = "int", camera = { "float" }, phase = "str" },
+	camera = { rev = "int", camera = { "float" }, phase = "str", cut = "bool" },
 	wheelend = { translation = VEC2, to = "str" },
 	coastcancel = { translation = VEC2 },
 	aim = { to = "str" },
@@ -1732,10 +1732,15 @@ function Event:finger()
 	return self.detail.finger
 end
 
---- Whether a drag, swipe or cell gesture ended early (SPEC §9.1, §9.13).
+--- Whether a drag, swipe or cell gesture ended early (SPEC §9.1, §9.13), or
+--- a camera is at rest because its input was cancelled, not let go (§9.12).
 function Event:cut()
-	return (self.kind == M.EVENT_DRAG_END or self.kind == M.EVENT_GESTURE_END or self.kind == M.EVENT_SWIPE_END)
-		and self.detail.cut == true
+	return (
+		self.kind == M.EVENT_DRAG_END
+		or self.kind == M.EVENT_GESTURE_END
+		or self.kind == M.EVENT_SWIPE_END
+		or self.kind == M.EVENT_CAMERA
+	) and self.detail.cut == true
 end
 
 local GESTURES = { gesturestart = true, gesture = true, gestureend = true }

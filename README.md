@@ -220,7 +220,8 @@ On `EVENT_MOTION`, read `ev.target`, `ev:rev()`, `ev:travel()`,
 and `ack = ev.target` even when staying put. `EVENT_CAMERA` reports
 the revision and camera as well. A camera is an array of x, y and scale.
 Its `ev:phase()` is `"held"`, `"coast"` or `"rest"`. Send a plan that
-answers one at `"rest"`, or by a pause where it is nil.
+answers one at `"rest"`, or by a pause where it is nil. With `ev:cut()`
+too the input was cancelled and nobody let go.
 
 With `FEATURE_ZONES`, call `hotty.zones({{id="work", c=2, r=1, w=60,
 h=25, gesture=true, wheel={hotty.MOD_SUPER}}})` to take gestures and
