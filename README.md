@@ -26,7 +26,7 @@ luarocks install hotty
 ```
 
 `luarocks make` builds a checkout, from its rockspec
-(`hotty-0.13.3-1.rockspec`).
+(`hotty-0.13.4-1.rockspec`).
 
 It meets [SDK.md](https://github.com/neuroplastio/hotty/blob/main/SDK.md)
 in two layers:
