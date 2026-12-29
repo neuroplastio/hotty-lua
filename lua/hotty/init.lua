@@ -162,11 +162,24 @@ M.FEATURE_BACKDROP = "backdrop" -- it draws a placement with b=1 under the cells
 M.FEATURE_MOTION = "motion"
 M.FEATURE_ZONES = "zones"
 M.FEATURE_PAD_SWIPE = "padswipe"
+M.FEATURE_PARTS = "parts" -- a stage moves parts of the live cells and of placed surfaces; with cells (SPEC §9.14)
 M.FEATURE_KEEP = "keep" -- a placement with keep=1 holds the keyboard through a finger's or a pen's press elsewhere, not a mouse's (SPEC §5.2, §10.1)
 M.FEATURE_CELLS = "cells"
 M.FEATURE_FEEDBACK = "feedback" -- it moves what is dragged, pinched or wheeled itself, as data-release, data-wheel, data-ink, data-zoom and data-view-margin say (SPEC §9.11)
-M.FEATURES =
-	{ "passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe", "keep" }
+M.FEATURES = {
+	"passthrough",
+	"hover",
+	"count",
+	"menu",
+	"backdrop",
+	"feedback",
+	"motion",
+	"cells",
+	"zones",
+	"padswipe",
+	"parts",
+	"keep",
+}
 
 -- The buttons, as the DOM numbers them (SPEC §9). A later button is 6 or
 -- more, and has no name.
