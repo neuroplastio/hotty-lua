@@ -1720,6 +1720,16 @@ test("ready, pace and ack: ack goes out last; edit's pace only when true (SPEC Â
 		"\27]7279;a=place:s=x:c=4:r=1:p=0:pace=1:C=1\27\\",
 		"pace after v, before C"
 	)
+	eq(
+		hotty.place("x", { cols = 4, rows = 1, pace = true, keep_keyboard = true, keep_cursor = true }),
+		"\27]7279;a=place:s=x:c=4:r=1:pace=1:keep=1:C=1\27\\",
+		"keep after pace, before C"
+	)
+	eq(
+		hotty.place("x", { cols = 4, rows = 1, keep_keyboard = false }),
+		"\27]7279;a=place:s=x:c=4:r=1\27\\",
+		"keep_keyboard false sends nothing"
+	)
 end)
 
 test(
@@ -1782,7 +1792,11 @@ test(
 )
 
 test("features: named, and asked with has", function()
-	eq(table.concat(hotty.FEATURES, " "), "passthrough hover count menu backdrop feedback motion cells zones padswipe")
+	eq(
+		table.concat(hotty.FEATURES, " "),
+		"passthrough hover count menu backdrop feedback motion cells zones padswipe keep"
+	)
+	eq(hotty.FEATURE_KEEP, "keep")
 	eq(hotty.FEATURE_FEEDBACK, "feedback")
 	eq(hotty.FEATURE_MENU, "menu")
 	eq(hotty.FEATURE_BACKDROP, "backdrop")

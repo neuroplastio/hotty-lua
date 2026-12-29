@@ -162,9 +162,11 @@ M.FEATURE_BACKDROP = "backdrop" -- it draws a placement with b=1 under the cells
 M.FEATURE_MOTION = "motion"
 M.FEATURE_ZONES = "zones"
 M.FEATURE_PAD_SWIPE = "padswipe"
+M.FEATURE_KEEP = "keep" -- a placement with keep=1 holds the keyboard through a finger's or a pen's press elsewhere, not a mouse's (SPEC §5.2, §10.1)
 M.FEATURE_CELLS = "cells"
 M.FEATURE_FEEDBACK = "feedback" -- it moves what is dragged, pinched or wheeled itself, as data-release, data-wheel, data-ink, data-zoom and data-view-margin say (SPEC §9.11)
-M.FEATURES = { "passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe" }
+M.FEATURES =
+	{ "passthrough", "hover", "count", "menu", "backdrop", "feedback", "motion", "cells", "zones", "padswipe", "keep" }
 
 -- The buttons, as the DOM numbers them (SPEC §9). A later button is 6 or
 -- more, and has no name.
@@ -451,13 +453,18 @@ end
 
 -- A placement's control (SDK.md §3.4.1). A placement is a table: cols, rows
 -- (0 or nil is auto), window {x, y, w, h}, z, press, fit, hover, keep_cursor,
--- backdrop, pace. press, fit, hover and pace belong to the surface (SPEC
+-- backdrop, pace, keep_keyboard. press, fit, hover and pace belong to the surface (SPEC
 -- §5.2), so each is true (p=1), false (p=0) or nil, which sends nothing and
 -- leaves it as it was; pace goes out after v, and paces the surface's
 -- frequent events by the program's answers (SPEC §9.10). backdrop, like z, is the placement's: true sends b=1, after z, and a
 -- host that lists the feature backdrop draws the placement under the cells;
 -- false or nil sends nothing, and the placement is above them. A host
 -- without the feature ignores b, so a program asks Caps:has first.
+-- keep_keyboard is the placement's too: true sends keep=1, after pace, and
+-- the surface keeps the keyboard through a finger's or a pen's press
+-- elsewhere while one of its text fields has the focus (SPEC §10.1): a
+-- mouse's press takes the keyboard as without it. false or nil sends nothing.
+-- It goes out whatever the host: one without the feature keep ignores it.
 local function placement_pairs(surface, pl)
 	local cols, rows = pl.cols or 0, pl.rows or 0
 	local p = {
@@ -490,6 +497,9 @@ local function placement_pairs(surface, pl)
 		elseif f[2] == false then
 			p[#p + 1] = { f[1], "0" }
 		end
+	end
+	if pl.keep_keyboard then
+		p[#p + 1] = { "keep", "1" }
 	end
 	if pl.keep_cursor then
 		p[#p + 1] = { "C", "1" }

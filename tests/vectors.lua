@@ -193,6 +193,7 @@ local function placement(p)
 		keep_cursor = p.keep_cursor,
 		backdrop = p.backdrop,
 		pace = flag(p.pace),
+		keep_keyboard = p.keep_keyboard,
 	}
 end
 
